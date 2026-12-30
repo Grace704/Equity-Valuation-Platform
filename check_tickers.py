@@ -111,9 +111,15 @@ def main():
             print("  -", problem)
         rows.append({"ticker": ticker, "why": why, **results, "problems": " | ".join(problems)})
 
+    table = pd.DataFrame(rows)
+    for name in table.columns.drop(["ticker", "why", "problems"]):
+        if table[name].isna().all():
+            print(f"\nWARNING {name}: empty for EVERY company, so the data source "
+                  "probably changed. Try: python -m pip install --upgrade yfinance")
+
     os.makedirs(os.path.join(ROOT, "reports"), exist_ok=True)
     out = os.path.join(ROOT, "reports", "ticker_check.csv")
-    pd.DataFrame(rows).to_csv(out, index=False)
+    table.to_csv(out, index=False)
     print(f"\nSaved to {out}")
 
 
