@@ -94,9 +94,11 @@ The tool picks one method for each company and says why:
 
 The tool estimates what P/E a company would have if it were priced like similar companies, then gives a range around it. `src/comparables.py` does this in three steps:
 
-1. Fit a regression on half of the companies. It explains P/E using the industry average, revenue growth, profit margin, return on equity, debt, research spending and asset turnover.
-2. Measure the errors on the other half, which the regression has not seen.
-3. Make the range wide enough to cover 80% of those errors.
+1. Fit a regression on all the other companies. It explains P/E using the industry average, revenue growth, profit margin, return on equity, debt, research spending, asset turnover, and how this year's profit compares with the 3-year average.
+2. Hide a tenth of the companies at a time, and measure how far off their estimates are.
+3. Make the range wide enough to cover 80% of those errors. It is wider for companies that are usually harder to predict.
+
+Margin and return on equity use a 3-year average profit, because one unusual year distorts them and the P/E itself.
 
 This compares a company with other companies' prices. If the whole market is expensive, the estimate will be too.
 
@@ -104,7 +106,10 @@ This compares a company with other companies' prices. If the whole market is exp
 
 **Bhojraj and Lee (2002): the way to estimate the P/E.** In their words, "we develop a "warranted multiple" for each firm, and identify peer firms as those having the closest warranted multiple". The tool does this for the P/E, and lists the five closest companies. The inputs follow the authors' later draft with Ng (2003): "we include growth, profitability, and risk-related variables, as well as a measure of the level of research and development (R&D) a firm engages in". They use analysts' growth forecasts. This project uses past revenue growth, because forecasts are not free.
 
-**Lei et al. (2018): the 80% range.** "The split conformal method separates the fitting and ranking steps using sample splitting, and its computational cost is simply that of the fitting step." (Section 2.2)
+**Lei et al. (2018): the 80% range.** The basic idea is split conformal prediction (Section 2.2): "The split conformal method separates the fitting and ranking steps using sample splitting, and its computational cost is simply that of the fitting step." This project changes it in two ways:
+
+- **The width depends on the company,** as in Section 5.2: "the residual variance will vary nontrivially with X, and in such a case we want the conformal band to adapt correspondingly".
+- **Groups are hidden in turn,** instead of splitting the companies in half once. With one split, the estimate changed a lot depending on which half was picked. This is close to the jackknife in Section 2.4, and it has a cost: the paper warns that "its prediction intervals are not guaranteed to have valid coverage in finite samples". So the 80% is not guaranteed by theory here. It is checked with the test below.
 
 **Barber et al. (2023): why the range can fail.** "if the data distribution drifts over time, then the data points are no longer exchangeable". Their fix is that "we employ weighted quantiles to introduce robustness against distribution drift". Test 2 below tries a simple version of it.
 
@@ -114,20 +119,20 @@ This compares a company with other companies' prices. If the whole market is exp
 
 ### Results
 
-From `src/range_backtest.py`: 5,721 estimates for 518 companies on 16 dates from 2012 to 2026. Each company's own P/E was hidden.
+From `src/range_backtest.py`: 5,682 estimates for 516 companies on 16 dates from 2012 to 2026. Each company's own P/E was hidden.
 
 | Method | Typical error, same day | Typical error, knowing only last year's prices |
 |---|---|---|
 | Industry average (harmonic mean) | 36% | 39% |
 | Industry median | 34% | 36% |
-| Regression (used by the tool) | 36% | 37% |
+| Regression (used by the tool) | 35% | 36% |
 | Gradient boosting | 32% | 32% |
 
-- **The regression does not beat a simple industry median.** On the same day, it had the smaller typical error on only 3 of 16 dates. Knowing only last year's prices, it was 7 of 14. Boosting is somewhat better, but harder to explain.
-- **What the inputs do:** on the newest date, 10 points more growth went with a 3% higher P/E, and 10 points more research spending with a 20% higher one. These are links, not causes.
-- **The errors are larger than published ones.** Liu et al. report that the middle half of errors had a width of 0.44 for past earnings, against 0.64 to 0.76 here, and for forecast earnings "pricing errors are within 15 percent of stock prices for about half our sample". They had more companies, finer industries and analysts' forecasts.
-- **Test 1, same day: the ranges work.** The real P/E was inside 80.5% of the time, and between 78% and 83% on every date. But they are wide: about the estimate divided by 2.2 to the estimate times 2.2. They held less often (76%) for companies with a high estimated P/E.
-- **Test 2, one year later: the ranges can fail.** Using last year's data, they held 76% of the time on average, but only 59% in 2022, when prices fell sharply. The weighted version averaged 78%, but was further from 80% in a typical year, so the tool does not use it. It warns you when the data is over 6 months old instead.
+- **The regression is about as good as a simple industry median, not better.** On the same day, it had the smaller typical error on 6 of 16 dates. Knowing only last year's prices, it was 7 of 14. Boosting is somewhat better, but harder to explain.
+- **What the inputs do:** on the newest date, 10 points more growth went with a 4% higher P/E, and 10 points more research spending with a 20% higher one. These are links, not causes.
+- **The errors are larger than published ones.** Liu et al. report that the middle half of errors had a width of 0.44 for past earnings, against 0.63 to 0.75 here, and for forecast earnings "pricing errors are within 15 percent of stock prices for about half our sample". They had more companies, finer industries and analysts' forecasts.
+- **Test 1, same day: the ranges work.** The real P/E was inside 80.5% of the time, between 79% and 83% on every date, and about equally often for low, middle and high estimates (79% to 82%). But they are wide: typically the estimate divided by 2.15 to the estimate times 2.15.
+- **Test 2, one year later: the ranges can fail.** Using last year's data, they held 76% of the time on average, but only 58% in 2022, when prices fell sharply. The weighted version averaged 80%, but was too narrow in some years and too wide in others, so in a typical year it was no closer to 80%. The tool does not use it, and warns you when the data is over 6 months old instead.
 
 Limits: only companies that still trade today are included, the SEC figures include later corrections, and companies with a loss or negative equity are left out.
 
