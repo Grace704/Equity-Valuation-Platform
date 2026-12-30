@@ -1,14 +1,11 @@
-import importlib.util
 import math
 import os
+import sys
 
 import pandas as pd
 
-# Python has its own module called "statistics", so load ours by its file path.
-path = os.path.join(os.path.dirname(__file__), "..", "src", "statistics.py")
-spec = importlib.util.spec_from_file_location("project_statistics", path)
-stats = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(stats)
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
+import price_statistics as stats
 
 
 def test_up_50_then_down_50_is_a_loss():

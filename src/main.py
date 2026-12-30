@@ -1,212 +1,228 @@
+"""Analyze one company: price statistics, financial ratios and an estimated value.
+
+Run from the main project folder:
+    python src/main.py
+"""
 import math
+from dataclasses import dataclass
 
+import pandas as pd
+
+import monte_carlo
+import price_statistics
+import ratios
+import valuation
 from data_loader import (
-    download_price_data,
+    check_currencies_match,
     download_financial_statements,
+    download_price_data,
     download_quarterly_statements,
-    use_complete_years,
-    get_latest_figures,
     get_currencies,
-    check_currencies_match)
+    get_latest_figures,
+    use_complete_years)
 
-from statistics import (
-    calculate_daily_returns, 
-    calculate_average_daily_return, 
-    calculate_annalized_return, 
-    calculate_annualized_volatility, 
-    calculate_sharpe_ratio)
 
-from ratios import (
-    calculate_net_profit_margin,
-    calculate_current_ratio,
-    calculate_debt_to_assets_ratio,
-    calculate_return_on_assets,
-    calculate_earnings_per_share,
-    calculate_price_to_earnings_ratio,
-    calculate_price_to_book_ratio,
-    calculate_return_on_equity,
-    calculate_debt_to_equity_ratio,
-    calculate_operating_margin,
-    calculate_asset_turnover_ratio,
-    calculate_revenue_growth,
-    calculate_net_income_growth,
-    calculate_free_cash_flow_growth)
+@dataclass
+class Company:
+    """Everything downloaded for one company."""
+    price: pd.DataFrame
+    income: pd.DataFrame  # one column for each year, newest first
+    balance: pd.DataFrame
+    cashflow: pd.DataFrame
+    latest_income: pd.DataFrame  # the newest 12 months
+    latest_balance: pd.DataFrame
+    latest_cashflow: pd.DataFrame
+    latest_period: str
+    skipped_year: object = None  # date of a newest year that was incomplete
 
-from valuation import (
-    calculate_book_value_per_share,
-    calculate_pe_valuation,
-    calculate_pb_valuation,
-    calculate_graham_value,
-    summarize_valuation,
-    calculate_average_fcf_per_share,
-    calculate_dcf_range,
-    calculate_past_growth,
-    calculate_implied_growth)
+    @property
+    def current_price(self):
+        return self.price["Close"].dropna().iloc[-1]
 
-ticker = input("Enter the stock ticker symbol: ").upper()
 
-try:
+def load_company(ticker):
     price, file_path = download_price_data(ticker)
 
     # Ratios and valuations are wrong if the price and statements use different currencies
-    traded, reported = get_currencies(ticker)
-    check_currencies_match(ticker, traded, reported)
-
+    check_currencies_match(ticker, *get_currencies(ticker))
     print(f"Saved price data to {file_path}")
-    print(price.head())
-    print(price.describe())
-
-    daily_returns = calculate_daily_returns(price)
-    print("Daily Returns:")
-    print(daily_returns.head())
-
-    average_daily_return = calculate_average_daily_return(daily_returns)
-    print("Average Daily Return:")
-    print(average_daily_return)
-
-    annualized_return = calculate_annalized_return(daily_returns)
-    print("Annualized Return:")
-    print(annualized_return)
-
-    annualized_volatility = calculate_annualized_volatility(daily_returns)
-    print("Annualized Volatility:")
-    print(annualized_volatility)
-
-    sharpe_ratio = calculate_sharpe_ratio(daily_returns)
-    print("Sharpe Ratio:")
-    print(sharpe_ratio)
 
     statements = download_financial_statements(ticker)
     newest_date = statements[0].columns[0]
-    income_statement, balance_sheet, cashflow = use_complete_years(*statements)
-    latest_income, latest_balance, latest_cashflow, latest_period = get_latest_figures(
-        *download_quarterly_statements(ticker), income_statement, balance_sheet, cashflow)
+    yearly = use_complete_years(*statements)
+    latest = get_latest_figures(*download_quarterly_statements(ticker), *yearly)
+    skipped_year = newest_date if yearly[0].columns[0] != newest_date else None
+    return Company(price, *yearly, *latest, skipped_year)
 
-    year_used = income_statement.columns[0]
-    if year_used != newest_date:
-        print(f"NOTE: data for the year to {newest_date.date()} is incomplete, so it is not used.")
-    print(f"Yearly ratios use the year to {year_used.date()}.")
-    print(f"EPS, P/E, P/B and the valuation use the {latest_period}.")
-    
-    print("Income Statement:")
-    print(income_statement.head())
 
-    print("\nBalance Sheet:")
-    print(balance_sheet.head())
+def calculate_price_statistics(price):
+    returns = price_statistics.calculate_daily_returns(price)
+    return {
+        "Average Daily Return": price_statistics.calculate_average_daily_return(returns),
+        "Annualized Return": price_statistics.calculate_annalized_return(returns),
+        "Annualized Volatility": price_statistics.calculate_annualized_volatility(returns),
+        "Sharpe Ratio": price_statistics.calculate_sharpe_ratio(returns),
+    }
 
-    print("\nCash Flow Statement:")
-    print(cashflow.head())
-    
-    net_profit_margin = calculate_net_profit_margin(income_statement)
-    print("Net Profit Margin:")
-    print(net_profit_margin)
 
-    current_ratio = calculate_current_ratio(balance_sheet)
-    print("Current Ratio:")
-    print(current_ratio)
+def calculate_ratios(company):
+    income, balance = company.income, company.balance
+    latest_income, latest_balance = company.latest_income, company.latest_balance
+    return {
+        "Net Profit Margin": ratios.calculate_net_profit_margin(income),
+        "Current Ratio": ratios.calculate_current_ratio(balance),
+        "Debt-to-Assets Ratio": ratios.calculate_debt_to_assets_ratio(balance),
+        "Return on Assets": ratios.calculate_return_on_assets(income, balance),
+        "Earnings Per Share": ratios.calculate_earnings_per_share(latest_income, latest_balance),
+        "Price-to-Earnings Ratio": ratios.calculate_price_to_earnings_ratio(
+            company.price, latest_income, latest_balance),
+        "Price-to-Book Ratio": ratios.calculate_price_to_book_ratio(company.price, latest_balance),
+        "Return on Equity": ratios.calculate_return_on_equity(income, balance),
+        "Debt-to-Equity Ratio": ratios.calculate_debt_to_equity_ratio(balance),
+        "Operating Margin": ratios.calculate_operating_margin(income),
+        "Asset Turnover Ratio": ratios.calculate_asset_turnover_ratio(income, balance),
+        "Revenue Growth": ratios.calculate_revenue_growth(income),
+        "Net Income Growth": ratios.calculate_net_income_growth(income),
+        "Free Cash Flow Growth": ratios.calculate_free_cash_flow_growth(company.cashflow),
+    }
 
-    debt_to_assets = calculate_debt_to_assets_ratio(balance_sheet)
-    print("Debt-to-Assets Ratio:")
-    print(debt_to_assets)
 
-    return_on_assets = calculate_return_on_assets(income_statement, balance_sheet)
-    print("Return on Assets:")
-    print(return_on_assets)
+def print_results(results):
+    for name, value in results.items():
+        print(f"{name}: {value:.4f}" if isinstance(value, float) else f"{name}: {value}")
 
-    earnings_per_share = calculate_earnings_per_share(latest_income, latest_balance)
-    print("Earnings Per Share:")
-    print(earnings_per_share)
 
-    price_to_earnings = calculate_price_to_earnings_ratio(price, latest_income, latest_balance)
-    print("Price-to-Earnings Ratio:")
-    print(price_to_earnings)
-    
-    price_to_book = calculate_price_to_book_ratio(price, latest_balance)
-    print("Price-to-Book Ratio:")
-    print(price_to_book)
+def print_data_used(company):
+    if company.skipped_year is not None:
+        print(f"NOTE: data for the year to {company.skipped_year.date()} is incomplete, "
+              "so it is not used.")
+    print(f"Yearly ratios use the year to {company.income.columns[0].date()}.")
+    print(f"EPS, P/E, P/B and the valuation use the {company.latest_period}.")
+    for name, statement in [("Income Statement", company.income),
+                            ("Balance Sheet", company.balance),
+                            ("Cash Flow Statement", company.cashflow)]:
+        print(f"\n{name}:")
+        print(statement.head())
 
-    return_on_equity = calculate_return_on_equity(income_statement, balance_sheet)
-    print("Return on Equity:")
-    print(return_on_equity)
 
-    debt_to_equity = calculate_debt_to_equity_ratio(balance_sheet)
-    print("Debt-to-Equity Ratio:")
-    print(debt_to_equity)
+def describe_past_growth(name, statement, row_name):
+    growth, years = valuation.calculate_past_growth(statement, row_name)
+    if math.isnan(growth):
+        return f"{name} growth in the past: not available"
+    return f"{name} growth in the past: {growth:.1%} a year over {years} years"
 
-    operating_margin = calculate_operating_margin(income_statement)
-    print("Operating Margin:")
-    print(operating_margin)
-    
-    asset_turnover = calculate_asset_turnover_ratio(income_statement, balance_sheet)
-    print("Asset Turnover Ratio:")
-    print(asset_turnover)
-    
-    revenue_growth = calculate_revenue_growth(income_statement)
-    print("Revenue Growth:")
-    print(revenue_growth)
 
-    net_income_growth = calculate_net_income_growth(income_statement)
-    print("Net Income Growth:")
-    print(net_income_growth)
-
-    free_cash_flow_growth = calculate_free_cash_flow_growth(cashflow)
-    print("Free Cash Flow Growth:")
-    print(free_cash_flow_growth)
-
-    book_value_per_share = calculate_book_value_per_share(latest_balance)
-    current_price = price["Close"].dropna().iloc[-1]
-
-    print(f"\nToday's P/E is {price_to_earnings:.1f} and P/B is {price_to_book:.1f}.")
-    fair_pe_ratio = float(input("Enter a fair P/E ratio for this stock (e.g. 15): "))
-    fair_pb_ratio = float(input("Enter a fair P/B ratio for this stock (e.g. 1.5): "))
-
-    pe_valuation = calculate_pe_valuation(earnings_per_share, fair_pe_ratio)
-    pb_valuation = calculate_pb_valuation(book_value_per_share, fair_pb_ratio)
-    graham_value = calculate_graham_value(earnings_per_share, book_value_per_share)
-
-    print("\nDiscounted Cash Flow (DCF):")
-    dcf_value = math.nan  # stays empty if the DCF is skipped
-    fcf_per_share = calculate_average_fcf_per_share(cashflow, latest_balance)
-    if math.isnan(current_ratio):
-        print("Skipped: no current assets or liabilities reported, which is typical of "
-              "banks and insurers. DCF does not suit them.")
-    elif math.isnan(fcf_per_share):
-        print("Skipped: needs 3 years of free cash flow data.")
-    elif fcf_per_share <= 0:
-        print("Skipped: average free cash flow is zero or negative.")
-    else:
-        print(f"Average free cash flow per share (3 years): {fcf_per_share:.2f}")
-        latest_fcf = calculate_average_fcf_per_share(latest_cashflow, latest_balance, years=1)
-        print(f"Free cash flow per share ({latest_period}): {latest_fcf:.2f}")
-        for name, statement, row in [("Revenue", income_statement, "Total Revenue"),
-                                     ("Free cash flow", cashflow, "Free Cash Flow")]:
-            past_growth, years = calculate_past_growth(statement, row)
-            if math.isnan(past_growth):
-                print(f"{name} growth in the past: not available")
-            else:
-                print(f"{name} growth in the past: {past_growth:.1%} a year over {years} years")
-        growth_rate = float(input("Enter yearly growth for the next 5 years in % (e.g. 5): ")) / 100
-        required_return = float(input("Enter the yearly return you want in % (e.g. 10): ")) / 100
-        dcf_range = calculate_dcf_range(fcf_per_share, growth_rate, required_return)
-        for key, value in dcf_range.items():
-            print(f"{key}: {value:.2f}")
-        dcf_value = dcf_range["DCF Middle"]
-        implied_growth = calculate_implied_growth(current_price, fcf_per_share, required_return)
-        if math.isnan(implied_growth):
-            print("Growth needed to justify today's price: outside -50% to 100% a year")
+def describe_price(company, results, fair_pe, required_return):
+    """Say what today's price assumes. These are facts, not a prediction."""
+    price, method = company.current_price, results["Method"]
+    lines = []
+    if method == valuation.DCF:
+        average_fcf = valuation.calculate_average_fcf_per_share(company.cashflow, company.latest_balance)
+        needed = valuation.calculate_implied_growth(price, average_fcf, required_return)
+        if math.isnan(needed):
+            lines.append("Today's price needs yearly growth outside -50% to 100%.")
         else:
-            print(f"Growth needed to justify today's price: {implied_growth:.1%} a year for 5 years "
-                  f"(you entered {growth_rate:.1%})")
+            lines.append(f"Today's price needs free cash flow to grow {needed:.1%} a year for 5 years.")
+        lines.append(describe_past_growth("Free cash flow", company.cashflow, "Free Cash Flow") + ".")
+    elif method == valuation.BANK:
+        needed = valuation.calculate_implied_return_on_equity(
+            price, valuation.calculate_book_value_per_share(company.latest_balance), required_return)
+        actual = ratios.calculate_return_on_equity(company.latest_income, company.latest_balance)
+        lines.append(f"Today's price needs a return on equity of {needed:.1%}. It is now {actual:.1%}.")
+    elif method == valuation.AVERAGE:
+        pe = ratios.calculate_price_to_earnings_ratio(
+            company.price, company.latest_income, company.latest_balance)
+        lines.append(f"Today's P/E is {pe:.1f}. You entered {fair_pe:.1f} as fair.")
+    else:
+        lines.append(f"There is no estimate, because {results['Why This Method']}.")
+    if not math.isnan(results["Estimated Value"]):
+        gap = price / results["Estimated Value"] - 1
+        lines.append(f"Today's price is {abs(gap):.0%} {'above' if gap > 0 else 'below'} the estimate.")
+    return lines
 
-    valuation_summary = summarize_valuation(
-        pe_valuation, pb_valuation, graham_value, dcf_value,
-        earnings_per_share, current_price)
+
+def print_simulation(average_fcf, latest_fcf, growth_rate, required_return, current_price):
+    values = monte_carlo.simulate_dcf(average_fcf, latest_fcf, growth_rate, required_return)
+    result = monte_carlo.summarize_simulation(values, current_price)
+    low, middle, high, below = result.values()
+    print(f"\nMonte Carlo simulation ({len(values):,} runs of the DCF with varied inputs):")
+    print(f"Middle value: {middle:.2f}")
+    print(f"80% of results are between {low:.2f} and {high:.2f}.")
+    print(f"Today's price is higher than {below:.1%} of the results. This is not the chance "
+          "that the price will fall.")
+
+
+def ask_percent(question):
+    return float(input(question)) / 100
+
+
+def run_valuation(company):
+    """Ask for the inputs the chosen method needs, then print the estimate."""
+    income, balance, cashflow = company.latest_income, company.latest_balance, company.cashflow
+    pe = ratios.calculate_price_to_earnings_ratio(company.price, income, balance)
+    pb = ratios.calculate_price_to_book_ratio(company.price, balance)
+    print(f"\nToday's P/E is {pe:.1f} and P/B is {pb:.1f}.")
+    fair_pe = float(input("Enter a fair P/E ratio for this stock (e.g. 15): "))
+    fair_pb = float(input("Enter a fair P/B ratio for this stock (e.g. 1.5): "))
+
+    eps = ratios.calculate_earnings_per_share(income, balance)
+    average_fcf = valuation.calculate_average_fcf_per_share(cashflow, balance)
+    has_current_assets = not math.isnan(ratios.calculate_current_ratio(company.balance))
+    method, reason = valuation.choose_method(eps, average_fcf, has_current_assets)
+    print(f"\nMethod: {method}, because {reason}.")
+
+    growth_rate = required_return = warning = None
+    if method == valuation.DCF:
+        latest_fcf = valuation.calculate_average_fcf_per_share(company.latest_cashflow, balance, years=1)
+        print(f"Average free cash flow per share (3 years): {average_fcf:.2f}")
+        print(f"Free cash flow per share ({company.latest_period}): {latest_fcf:.2f}")
+        print(describe_past_growth("Revenue", company.income, "Total Revenue"))
+        print(describe_past_growth("Free cash flow", cashflow, "Free Cash Flow"))
+        growth_rate = ask_percent("Enter yearly growth for the next 5 years in % (e.g. 5): ")
+    if method in (valuation.DCF, valuation.BANK):
+        required_return = ask_percent("Enter the yearly return you want in % (e.g. 10): ")
+    if method == valuation.DCF:
+        print()
+        for name, value in valuation.calculate_dcf_range(
+                average_fcf, growth_rate, required_return).items():
+            print(f"{name}: {value:.2f}")
+        print_simulation(average_fcf, latest_fcf, growth_rate, required_return, company.current_price)
+        warning = valuation.get_cash_flow_warning(average_fcf, latest_fcf)
+        if warning:
+            other = valuation.calculate_dcf_value(latest_fcf, growth_rate, required_return)
+            warning += "." if math.isnan(other) else f". Starting from the latest one gives {other:.2f}."
+
+    results = valuation.value_company(income, balance, cashflow, has_current_assets,
+                                      fair_pe, fair_pb, growth_rate, required_return)
+    if warning:
+        results["Warning"] = warning
+    results["Current Price"] = company.current_price
 
     print("\nValuation Summary:")
-    for key, value in valuation_summary.items():
-        print(f"{key}: {value}")
-    print("Note: these verdicts have not been tested against what prices did later.")
+    for name, value in results.items():
+        print(f"{name}: {value:.2f}" if isinstance(value, float) else f"{name}: {value}")
+    print("\nWhat today's price means:")
+    for line in describe_price(company, results, fair_pe, required_return):
+        print(f"- {line}")
+    print("\nThe estimate depends on your inputs and is not a prediction. In a test on 2010-2025 "
+          "data,\nestimates like this did not reliably show which shares would do better. "
+          "See the README.")
 
-except ValueError as error:
-    print(error)
 
+def main():
+    ticker = input("Enter the stock ticker symbol: ").upper()
+    try:
+        company = load_company(ticker)
+        print(company.price.head())
+        print(company.price.describe())
+        print_results(calculate_price_statistics(company.price))
+        print_data_used(company)
+        print("\nRatios:")
+        print_results(calculate_ratios(company))
+        run_valuation(company)
+    except ValueError as error:
+        print(error)
+
+
+if __name__ == "__main__":
+    main()

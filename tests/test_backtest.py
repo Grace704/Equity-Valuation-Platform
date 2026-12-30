@@ -5,10 +5,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-# Our statistics.py shares its name with a built-in Python module, so make
-# sure backtest.py finds ours.
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-sys.modules.pop("statistics", None)
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from backtest import buy_and_hold, rsi_reversal, run_backtest, sma_crossover, summarize
 
 

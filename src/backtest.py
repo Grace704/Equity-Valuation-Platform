@@ -16,7 +16,7 @@ import os
 import pandas as pd
 
 from indicators import calculate_rsi, calculate_sma
-from statistics import (
+from price_statistics import (
     calculate_annalized_return,
     calculate_annualized_volatility,
     calculate_max_drawdown,

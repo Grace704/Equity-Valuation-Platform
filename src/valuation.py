@@ -1,5 +1,13 @@
 import math
-from ratios import get_value
+from ratios import calculate_earnings_per_share, calculate_return_on_equity, get_value
+
+LONG_TERM_GROWTH = 0.03
+
+# The ways a company can be valued. choose_method picks one.
+DCF = "Discounted cash flow"
+BANK = "Return on equity (banks and insurers)"
+AVERAGE = "Average of P/E, P/B and Graham"
+NO_ESTIMATE = "No estimate"
 
 def calculate_book_value_per_share(balance_sheet):
     total_equity = get_value(balance_sheet, "Stockholders Equity")
@@ -37,6 +45,8 @@ def calculate_expected_upside(intrinsic_value, current_price):
     return (intrinsic_value - current_price) / current_price
 
 def get_verdict(current_price, target_buy_price, intrinsic_value):
+    """Used only by verdict_backtest.py. The tool does not show verdicts, because
+    that test found they did not reliably predict returns."""
     if math.isnan(intrinsic_value):
         return "Not enough data"
     if current_price <= target_buy_price:
@@ -58,39 +68,90 @@ def get_warning(methods_used):
     return (f"Only {len(methods_used)} of 3 methods worked (earnings or book value is "
             "negative or missing), so treat the verdict with caution")
 
-def choose_intrinsic_value(earnings_per_share, average_value, dcf_value):
-    """Pick the value the verdict should use. Returns (value, what it is based on, warning)."""
+def choose_method(earnings_per_share, fcf_per_share, reports_current_assets):
+    """Pick the method that suits the company. Returns (method, reason)."""
     if math.isnan(earnings_per_share):
-        return math.nan, "None", "Earnings data is missing, so there is no verdict"
+        return NO_ESTIMATE, "earnings data is missing"
     if earnings_per_share <= 0:
-        return math.nan, "None", "The company is not making a profit, so there is no verdict"
-    if not math.isnan(dcf_value):
-        return dcf_value, "DCF Middle", "None"
-    return average_value, "Average of P/E, P/B and Graham", None
+        return NO_ESTIMATE, "the company is not making a profit"
+    if not reports_current_assets:
+        return BANK, "no current assets are reported, which is typical of banks and insurers"
+    if math.isnan(fcf_per_share):
+        return AVERAGE, "3 years of free cash flow data are not available"
+    if fcf_per_share <= 0:
+        return AVERAGE, "average free cash flow is zero or negative"
+    return DCF, "the company makes a profit and has positive free cash flow"
 
-def summarize_valuation(pe_valuation, pb_valuation, graham_value, dcf_value,
-                        earnings_per_share, current_price, margin_of_safety=0.25):
-    methods_used = get_methods_used(pe_valuation, pb_valuation, graham_value)
-    average_value = calculate_intrinsic_value(pe_valuation, pb_valuation, graham_value)
-    intrinsic_value, based_on, warning = choose_intrinsic_value(
-        earnings_per_share, average_value, dcf_value)
-    if warning is None:
-        warning = get_warning(methods_used)
-    target_buy_price = calculate_target_buy_price(intrinsic_value, margin_of_safety)
+def calculate_bank_value(book_value_per_share, return_on_equity, required_return,
+                         long_term_growth=LONG_TERM_GROWTH):
+    """Value per share of a bank or insurer, from the profit it earns on its equity.
+
+    A bank that earns exactly the return you want is worth its book value.
+    One that earns more is worth more than its book value.
+    """
+    if required_return <= long_term_growth:
+        raise ValueError(
+            f"The yearly return must be above the long-term growth of {long_term_growth:.0%}.")
+    if not (book_value_per_share > 0 and return_on_equity > long_term_growth):
+        return math.nan
+    return (book_value_per_share * (return_on_equity - long_term_growth)
+            / (required_return - long_term_growth))
+
+def calculate_implied_return_on_equity(current_price, book_value_per_share, required_return,
+                                       long_term_growth=LONG_TERM_GROWTH):
+    """Return on equity that would make calculate_bank_value equal today's price."""
+    if not book_value_per_share > 0:
+        return math.nan
+    return (current_price / book_value_per_share * (required_return - long_term_growth)
+            + long_term_growth)
+
+def value_company(income, balance, cashflow, reports_current_assets,
+                  fair_pe, fair_pb, growth_rate, required_return):
+    """Value a company with the method that suits it.
+
+    main.py and verdict_backtest.py both use this, so the test always checks the real tool.
+    growth_rate is only used by the DCF, and required_return by the DCF and bank methods.
+    """
+    eps = calculate_earnings_per_share(income, balance)
+    book_value = calculate_book_value_per_share(balance)
+    fcf_per_share = calculate_average_fcf_per_share(cashflow, balance)
+    pe_value = calculate_pe_valuation(eps, fair_pe)
+    pb_value = calculate_pb_valuation(book_value, fair_pb)
+    graham_value = calculate_graham_value(eps, book_value)
+    average_value = calculate_intrinsic_value(pe_value, pb_value, graham_value)
+
+    method, reason = choose_method(eps, fcf_per_share, reports_current_assets)
+    warning = "None"
+    estimate = math.nan
+    if method == DCF:
+        estimate = calculate_dcf_value(fcf_per_share, growth_rate, required_return)
+    elif method == BANK:
+        return_on_equity = calculate_return_on_equity(income, balance)
+        estimate = calculate_bank_value(book_value, return_on_equity, required_return)
+        if math.isnan(estimate):
+            warning = "Return on equity is missing or too low for this method"
+    elif method == AVERAGE:
+        estimate = average_value
+        warning = get_warning(get_methods_used(pe_value, pb_value, graham_value))
     return {
-        "PE Valuation": pe_valuation,
-        "PB Valuation": pb_valuation,
+        "PE Valuation": pe_value,
+        "PB Valuation": pb_value,
         "Graham Value": graham_value,
         "Average of P/E, P/B and Graham": average_value,
-        "DCF Middle": dcf_value,
-        "Intrinsic Value": intrinsic_value,
-        "Based On": based_on,
-        f"Target Buy Price ({margin_of_safety:.0%} MoS)": target_buy_price,
-        "Current Price": current_price,
-        "Expected Upside": calculate_expected_upside(intrinsic_value, current_price),
-        "Verdict": get_verdict(current_price, target_buy_price, intrinsic_value),
-        "Warning": warning
+        "Method": method,
+        "Why This Method": reason,
+        "Estimated Value": estimate,
+        "Warning": warning,
     }
+
+def get_cash_flow_warning(average_fcf, latest_fcf, limit=1.5):
+    """Warn if the latest free cash flow is far from the average the DCF starts from."""
+    if math.isnan(average_fcf) or math.isnan(latest_fcf) or average_fcf <= 0:
+        return None
+    if average_fcf / limit <= latest_fcf <= average_fcf * limit:
+        return None
+    return (f"The latest free cash flow per share ({latest_fcf:.2f}) is very different from the "
+            f"3-year average ({average_fcf:.2f}), so the estimate may be misleading")
 
 def calculate_average_fcf_per_share(cashflow, balance_sheet, years=3):
     """Average free cash flow per share, so one unusual year matters less."""
@@ -101,7 +162,7 @@ def calculate_average_fcf_per_share(cashflow, balance_sheet, years=3):
     return total / years / shares
 
 def calculate_dcf_value(fcf_per_share, growth_rate, required_return,
-                        long_term_growth=0.03, years=5):
+                        long_term_growth=LONG_TERM_GROWTH, years=5):
     """Value per share today of all the free cash flow expected in the future.
 
     Yahoo's free cash flow is usually after interest payments, so debt is not
