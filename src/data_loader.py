@@ -33,3 +33,16 @@ def download_financial_statements(ticker):
     cashflow.to_csv(f"data/raw/{ticker}_cashflow.csv")
     return income_statement, balance_sheet, cashflow
 
+def get_currencies(ticker):
+    """Return (currency the stock trades in, currency the statements are reported in)."""
+    info = yf.Ticker(ticker).info
+    return info.get("currency"), info.get("financialCurrency")
+
+def check_currencies_match(ticker, traded, reported):
+    """Raise ValueError unless the price and the statements use the same currency."""
+    if not traded or not reported:
+        raise ValueError(f"Cannot value {ticker}: could not confirm which currencies it uses.")
+    if traded != reported:
+        raise ValueError(
+            f"Cannot value {ticker}: the price is in {traded} but the "
+            f"financial statements are in {reported}.")

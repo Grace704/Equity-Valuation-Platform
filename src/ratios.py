@@ -27,19 +27,19 @@ def calculate_current_ratio(balance_sheet):
     return current_ratio
 
 def calculate_debt_to_equity_ratio(balance_sheet):
-    total_liabilities = get_value(balance_sheet, "Total Liabilities Net Minority Interest")
+    total_debt = get_value(balance_sheet, "Total Debt")
     total_equity = get_value(balance_sheet, "Stockholders Equity")
     if total_equity <= 0:
         return math.nan
-    debt_to_equity_ratio = total_liabilities / total_equity
+    debt_to_equity_ratio = total_debt / total_equity
     return debt_to_equity_ratio
 
 def calculate_debt_to_assets_ratio(balance_sheet):
-    total_liabilities = get_value(balance_sheet, "Total Liabilities Net Minority Interest")
+    total_debt = get_value(balance_sheet, "Total Debt")
     total_assets = get_value(balance_sheet, "Total Assets")
     if total_assets == 0:
         return math.nan
-    debt_to_assets_ratio = total_liabilities / total_assets
+    debt_to_assets_ratio = total_debt / total_assets
     return debt_to_assets_ratio
 
 def calculate_return_on_equity(income_statement, balance_sheet):

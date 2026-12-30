@@ -73,3 +73,39 @@ def summarize_valuation(pe_valuation, pb_valuation, graham_value, intrinsic_valu
         "Methods Used": ", ".join(methods_used) or "None",
         "Warning": get_warning(methods_used)
     }
+
+def calculate_average_fcf_per_share(cashflow, balance_sheet, years=3):
+    """Average free cash flow per share, so one unusual year matters less."""
+    shares = get_value(balance_sheet, "Ordinary Shares Number")
+    if shares == 0:
+        return math.nan
+    total = sum(get_value(cashflow, "Free Cash Flow", year) for year in range(years))
+    return total / years / shares
+
+def calculate_dcf_value(fcf_per_share, growth_rate, required_return,
+                        long_term_growth=0.03, years=5):
+    """Value per share today of all the free cash flow expected in the future.
+
+    Yahoo's free cash flow is usually after interest payments, so debt is not
+    subtracted again here.
+    """
+    if required_return <= long_term_growth:
+        raise ValueError(
+            f"The yearly return must be above the long-term growth of {long_term_growth:.0%}.")
+    if math.isnan(fcf_per_share) or fcf_per_share <= 0:
+        return math.nan
+    value = 0
+    cash = fcf_per_share
+    for year in range(1, years + 1):
+        cash *= 1 + growth_rate
+        value += cash / (1 + required_return) ** year
+    value_after = cash * (1 + long_term_growth) / (required_return - long_term_growth)
+    return value + value_after / (1 + required_return) ** years
+
+def calculate_dcf_range(fcf_per_share, growth_rate, required_return):
+    """Low, middle and high values: growth 2 points and return 1 point either way."""
+    return {
+        "DCF Low": calculate_dcf_value(fcf_per_share, growth_rate - 0.02, required_return + 0.01),
+        "DCF Middle": calculate_dcf_value(fcf_per_share, growth_rate, required_return),
+        "DCF High": calculate_dcf_value(fcf_per_share, growth_rate + 0.02, required_return - 0.01),
+    }

@@ -1,4 +1,10 @@
-from data_loader import download_price_data, download_financial_statements
+import math
+
+from data_loader import (
+    download_price_data,
+    download_financial_statements,
+    get_currencies,
+    check_currencies_match)
 
 from statistics import (
     calculate_daily_returns, 
@@ -31,12 +37,18 @@ from valuation import (
     calculate_intrinsic_value,
     calculate_target_buy_price,
     calculate_expected_upside,
-    summarize_valuation)
+    summarize_valuation,
+    calculate_average_fcf_per_share,
+    calculate_dcf_range)
 
 ticker = input("Enter the stock ticker symbol: ").upper()
 
 try:
     price, file_path = download_price_data(ticker)
+
+    # Ratios and valuations are wrong if the price and statements use different currencies
+    traded, reported = get_currencies(ticker)
+    check_currencies_match(ticker, traded, reported)
 
     print(f"Saved price data to {file_path}")
     print(price.head())
@@ -150,6 +162,23 @@ try:
     print("\nValuation Summary:")
     for key, value in valuation_summary.items():
         print(f"{key}: {value}")
+
+    print("\nDiscounted Cash Flow (DCF):")
+    fcf_per_share = calculate_average_fcf_per_share(cashflow, balance_sheet)
+    if math.isnan(current_ratio):
+        print("Skipped: no current assets or liabilities reported, which is typical of "
+              "banks and insurers. DCF does not suit them.")
+    elif math.isnan(fcf_per_share):
+        print("Skipped: needs 3 years of free cash flow data.")
+    elif fcf_per_share <= 0:
+        print("Skipped: average free cash flow is zero or negative.")
+    else:
+        print(f"Average free cash flow per share (3 years): {fcf_per_share:.2f}")
+        growth_rate = float(input("Enter yearly growth for the next 5 years in % (e.g. 5): ")) / 100
+        required_return = float(input("Enter the yearly return you want in % (e.g. 10): ")) / 100
+        for key, value in calculate_dcf_range(fcf_per_share, growth_rate, required_return).items():
+            print(f"{key}: {value:.2f}")
+        print(f"Current Price: {current_price:.2f}")
 
 except ValueError as error:
     print(error)
