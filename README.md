@@ -9,6 +9,7 @@ This is a learning project, not investment advice. **In a test on past data, the
 - **Ratios:** profitability, debt, efficiency, growth, P/E and P/B
 - **Price statistics:** annual return, volatility and Sharpe ratio
 - **Valuation:** P/E, P/B, Graham value and discounted cash flow (DCF)
+- **Company comparison:** estimates a fair P/E from about 400 US companies, with a range tested to hold about 80% of the time
 - **Monte Carlo simulation:** runs the DCF 10,000 times with varied inputs to show how uncertain the estimate is
 - **Safety checks:** refuses to value a company if its share price and financial statements use different currencies, and warns when a valuation method can't be used
 - **Backtest:** compares two simple trading rules with buying and holding
@@ -31,12 +32,14 @@ Run every command from the main project folder. All except the tests need an int
 | `python check_tickers.py` | Runs the calculations on 10 different companies and lists any problems |
 | `python src/backtest.py` | Tests the trading rules on 5 funds |
 | `python src/verdict_backtest.py` | Tests past estimates against what prices did next |
+| `python src/range_backtest.py` | Tests the P/E estimates and their 80% ranges (no internet needed) |
+| `python src/build_peers.py` | Updates the company data in `data/peers.csv`. Run it every few months |
 | `python -m pytest` | Runs the tests |
 
 `main.py` asks for:
 
 1. A ticker, such as `AAPL`
-2. A fair P/E and a fair P/B
+2. A fair P/E (press Enter to use the estimate from similar companies) and a fair P/B
 3. The yearly return you want in %, and for the DCF also the yearly growth you expect for 5 years
 
 ## Example
@@ -87,6 +90,56 @@ The tool picks one method for each company and says why:
 - **Monte Carlo simulation** (DCF companies only): each run picks growth up to 5 points from your number, a return up to 2 points from your number, and a starting cash flow between the 3-year average and the latest figure. Its middle value can differ from the main estimate, which always starts from the average.
 - **Cash flow warning:** the tool warns you if the latest free cash flow is very different from the 3-year average the DCF starts from.
 
+## Company comparison and the papers behind it
+
+The tool estimates what P/E a company would have if it were priced like similar companies, then gives a range around it. `src/comparables.py` does this in three steps:
+
+1. Fit a regression on half of the companies. It explains P/E using the industry average, revenue growth, profit margin, return on equity, debt, research spending and asset turnover.
+2. Measure the errors on the other half, which the regression has not seen.
+3. Make the range wide enough to cover 80% of those errors.
+
+This compares a company with other companies' prices. If the whole market is expensive, the estimate will be too.
+
+### What each paper contributed
+
+**Bhojraj and Lee (2002): the way to estimate the P/E.** In their words, "we develop a "warranted multiple" for each firm, and identify peer firms as those having the closest warranted multiple". The tool does this for the P/E, and lists the five closest companies. The inputs follow the authors' later draft with Ng (2003): "we include growth, profitability, and risk-related variables, as well as a measure of the level of research and development (R&D) a firm engages in". They use analysts' growth forecasts. This project uses past revenue growth, because forecasts are not free.
+
+**Lei et al. (2018): the 80% range.** "The split conformal method separates the fitting and ranking steps using sample splitting, and its computational cost is simply that of the fitting step." (Section 2.2)
+
+**Barber et al. (2023): why the range can fail.** "if the data distribution drifts over time, then the data points are no longer exchangeable". Their fix is that "we employ weighted quantiles to introduce robustness against distribution drift". Test 2 below tries a simple version of it.
+
+**Liu, Nissim and Thomas (2002): how to average and how to judge errors.** "performance improves when multiples are computed using the harmonic mean, relative to the mean or median ratio of price to value driver for comparable firms" (p. 137). The industry averages here are harmonic means, and the errors are measured in the same way as theirs.
+
+**Geertsema and Lu (2023): which inputs matter.** "Profitability ratios, growth measures, and efficiency ratios are the most important value drivers throughout our sample period." This is why asset turnover, an efficiency ratio, is included. The test also tries gradient boosting, the kind of model they use.
+
+### Results
+
+From `src/range_backtest.py`: 5,721 estimates for 518 companies on 16 dates from 2012 to 2026. Each company's own P/E was hidden.
+
+| Method | Typical error, same day | Typical error, knowing only last year's prices |
+|---|---|---|
+| Industry average (harmonic mean) | 36% | 39% |
+| Industry median | 34% | 36% |
+| Regression (used by the tool) | 36% | 37% |
+| Gradient boosting | 32% | 32% |
+
+- **The regression does not beat a simple industry median.** On the same day, it had the smaller typical error on only 3 of 16 dates. Knowing only last year's prices, it was 7 of 14. Boosting is somewhat better, but harder to explain.
+- **What the inputs do:** on the newest date, 10 points more growth went with a 3% higher P/E, and 10 points more research spending with a 20% higher one. These are links, not causes.
+- **The errors are larger than published ones.** Liu et al. report that the middle half of errors had a width of 0.44 for past earnings, against 0.64 to 0.76 here, and for forecast earnings "pricing errors are within 15 percent of stock prices for about half our sample". They had more companies, finer industries and analysts' forecasts.
+- **Test 1, same day: the ranges work.** The real P/E was inside 80.5% of the time, and between 78% and 83% on every date. But they are wide: about the estimate divided by 2.2 to the estimate times 2.2. They held less often (76%) for companies with a high estimated P/E.
+- **Test 2, one year later: the ranges can fail.** Using last year's data, they held 76% of the time on average, but only 59% in 2022, when prices fell sharply. The weighted version averaged 78%, but was further from 80% in a typical year, so the tool does not use it. It warns you when the data is over 6 months old instead.
+
+Limits: only companies that still trade today are included, the SEC figures include later corrections, and companies with a loss or negative equity are left out.
+
+### References
+
+- Barber, R. F., Candès, E. J., Ramdas, A., and Tibshirani, R. J. (2023). Conformal prediction beyond exchangeability. *Annals of Statistics*, 51(2), 816-845. Quoted from [arXiv:2202.13415](https://arxiv.org/abs/2202.13415).
+- Bhojraj, S., and Lee, C. M. C. (2002). Who is my peer? A valuation-based approach to the selection of comparable firms. *Journal of Accounting Research*, 40(2), 407-439. [Link](https://doi.org/10.1111/1475-679X.00054). Quoted from the abstract.
+- Bhojraj, S., Lee, C. M. C., and Ng, D. T. (2003). International valuation using smart multiples. Working paper, marked "Preliminary and Incomplete". [Link](https://people.duke.edu/~charvey/Teaching/BA453_2006/Ng_2003_Smart_multiples.pdf).
+- Geertsema, P., and Lu, H. (2023). Relative valuation with machine learning. *Journal of Accounting Research*, 61(1), 329-376. [Link](https://doi.org/10.1111/1475-679X.12464). Quoted from the abstract.
+- Lei, J., G'Sell, M., Rinaldo, A., Tibshirani, R. J., and Wasserman, L. (2018). Distribution-free predictive inference for regression. *Journal of the American Statistical Association*, 113(523), 1094-1111. Quoted from [arXiv:1604.04173](https://arxiv.org/abs/1604.04173).
+- Liu, J., Nissim, D., and Thomas, J. (2002). Equity valuation using multiples. *Journal of Accounting Research*, 40(1), 135-172. [Link](https://business.columbia.edu/sites/default/files-efs/pubfiles/318/Equity_Valuation_Using_Multiples.pdf).
+
 ## Do the estimates work?
 
 Not reliably, based on `src/verdict_backtest.py`. It gives 29 large US companies a verdict every 30 June from 2010 to 2025, using only reports already filed with the US SEC, then checks the return over the next 1 and 3 years.
@@ -123,6 +176,9 @@ src/main.py           Asks for a ticker and prints the full analysis
 src/data_loader.py    Downloads data, picks complete periods and checks currencies
 src/ratios.py         Financial ratios
 src/valuation.py      Valuation methods
+src/comparables.py    P/E estimate and 80% range from similar companies
+src/build_peers.py    Downloads the company data for the comparison
+src/range_backtest.py  Tests the P/E estimates and ranges
 src/monte_carlo.py    Monte Carlo simulation of the DCF
 src/price_statistics.py  Return and risk calculations
 src/indicators.py     Moving average and RSI
@@ -137,5 +193,4 @@ reports/              Saved results
 ## Planned
 
 - Test the estimates on more companies
-- Compare P/E with similar companies
 - Add charts and a dashboard

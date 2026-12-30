@@ -2,6 +2,7 @@
 import os
 import sys
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -25,11 +26,24 @@ def make_company(profit=50, fcf=40, latest_fcf=40, current_assets=120):
                         balance.iloc[:, [0]], latest_cashflow, "year to 2025-12-31")
 
 
+def make_peers(count=100):
+    random = np.random.default_rng(0)
+    peers = pd.DataFrame({
+        "date": pd.Timestamp.today().normalize(), "ticker": [f"P{i}" for i in range(count)],
+        "industry": "28", "price": random.uniform(40, 120, count), "eps": 5.0,
+        "revenue": random.uniform(100, 300, count), "previous_revenue": 100.0,
+        "net_income": random.uniform(10, 50, count), "equity": 300.0, "assets": 400.0,
+        "average_net_income": random.uniform(10, 50, count),
+        "long_term_debt": 50.0, "research": 0.0})
+    return main.comparables.add_features(peers)
+
+
 @pytest.fixture
 def run(monkeypatch, capsys):
     def run_program(company, *answers):
         replies = iter(["TEST", *answers])
         monkeypatch.setattr(main, "load_company", lambda ticker: company)
+        monkeypatch.setattr(main.comparables, "load_peers", make_peers)
         monkeypatch.setattr("builtins.input", lambda question: next(replies))
         main.main()
         assert next(replies, None) is None, "the program did not ask every expected question"
@@ -79,3 +93,23 @@ def test_errors_are_explained(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda question: "tsm")
     main.main()
     assert "Cannot value TSM" in capsys.readouterr().out
+
+
+def test_enter_uses_the_estimated_pe(run):
+    output = run(make_company(), "", "1.5", "5", "10")
+    estimate = float(output.split("Estimated P/E: ")[1].split(",")[0])
+    value = float(output.split("PE Valuation: ")[1].split()[0])
+    assert abs(value - estimate * 5) < 0.3  # EPS is 5, and the printed P/E is rounded
+    assert "80% range" in output
+
+
+def test_company_losing_money_is_not_compared(run):
+    assert "Skipped: needs a profit" in run(make_company(profit=-50), "15", "1.5")
+
+
+def test_missing_peer_data_is_explained(monkeypatch, capsys):
+    def missing():
+        raise FileNotFoundError
+    monkeypatch.setattr(main.comparables, "load_peers", missing)
+    assert main.print_comparison(make_company()) is None
+    assert "build_peers.py" in capsys.readouterr().out

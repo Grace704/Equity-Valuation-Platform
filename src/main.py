@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+import comparables
 import monte_carlo
 import price_statistics
 import ratios
@@ -34,6 +35,7 @@ class Company:
     latest_cashflow: pd.DataFrame
     latest_period: str
     skipped_year: object = None  # date of a newest year that was incomplete
+    ticker: str = ""
 
     @property
     def current_price(self):
@@ -52,7 +54,7 @@ def load_company(ticker):
     yearly = use_complete_years(*statements)
     latest = get_latest_figures(*download_quarterly_statements(ticker), *yearly)
     skipped_year = newest_date if yearly[0].columns[0] != newest_date else None
-    return Company(price, *yearly, *latest, skipped_year)
+    return Company(price, *yearly, *latest, skipped_year, ticker)
 
 
 def calculate_price_statistics(price):
@@ -141,6 +143,63 @@ def describe_price(company, results, fair_pe, required_return):
     return lines
 
 
+def build_comparison_row(company, peers):
+    """Put the company's numbers in the same form as the peer data."""
+    income, balance = company.latest_income, company.latest_balance
+    revenue = ratios.get_value(income, "Total Revenue")
+    industry = peers.loc[peers["ticker"] == company.ticker, "industry"]
+    return comparables.add_features(pd.DataFrame([{
+        "ticker": company.ticker,
+        "industry": industry.iloc[-1] if len(industry) else None,
+        "price": company.current_price,
+        "eps": ratios.calculate_earnings_per_share(income, balance),
+        "revenue": revenue,
+        # Growth comes from the last two full years
+        "previous_revenue": revenue / (1 + ratios.calculate_revenue_growth(company.income)),
+        "net_income": ratios.get_value(income, "Net Income"),
+        "average_net_income": company.income.loc["Net Income"].iloc[:3].mean(),
+        "equity": ratios.get_value(balance, "Stockholders Equity"),
+        "assets": ratios.get_value(balance, "Total Assets"),
+        "long_term_debt": ratios.get_value(balance, "Long Term Debt"),
+        "research": ratios.get_value(income, "Research And Development")}]))
+
+
+def print_comparison(company):
+    """Estimate the P/E from similar companies. Returns the estimate, or None."""
+    print("\nComparison with similar companies:")
+    try:
+        peers = comparables.load_peers()
+    except FileNotFoundError:
+        print("Skipped: data/peers.csv is missing. Run python src/build_peers.py to create it.")
+        return None
+    row = build_comparison_row(company, peers)
+    result = comparables.estimate_pe(peers, row, pd.Timestamp.today())
+    if result is None:
+        print("Skipped: needs a profit, positive equity and two years of revenue.")
+        return None
+    eps, price = row["eps"].iloc[0], company.current_price
+    low, high = result["low"] * eps, result["high"] * eps
+    place = "inside" if low <= price <= high else "above" if price > high else "below"
+    print(f"Estimated P/E: {result['estimate']:.1f}, from {result['companies']} US companies "
+          f"on {result['date'].date()}")
+    print(f"80% range: P/E {result['low']:.1f} to {result['high']:.1f}, "
+          f"or a price of {low:.2f} to {high:.2f}")
+    print(f"Today's price is {place} the range.")
+    print("Closest companies:",
+          ", ".join(f"{ticker} (P/E {pe:.1f})" for ticker, pe in result["closest"]))
+    if result["is_old"]:
+        print("WARNING: this data is more than 6 months old, so the range may hold less than 80% "
+              "of the time. Run python src/build_peers.py to update it.")
+    return result["estimate"]
+
+
+def ask_fair_pe(estimate):
+    if estimate is None:
+        return float(input("Enter a fair P/E ratio for this stock (e.g. 15): "))
+    answer = input(f"Enter a fair P/E ratio, or press Enter to use {estimate:.1f}: ")
+    return float(answer) if answer.strip() else estimate
+
+
 def print_simulation(average_fcf, latest_fcf, growth_rate, required_return, current_price):
     values = monte_carlo.simulate_dcf(average_fcf, latest_fcf, growth_rate, required_return)
     result = monte_carlo.summarize_simulation(values, current_price)
@@ -162,7 +221,7 @@ def run_valuation(company):
     pe = ratios.calculate_price_to_earnings_ratio(company.price, income, balance)
     pb = ratios.calculate_price_to_book_ratio(company.price, balance)
     print(f"\nToday's P/E is {pe:.1f} and P/B is {pb:.1f}.")
-    fair_pe = float(input("Enter a fair P/E ratio for this stock (e.g. 15): "))
+    fair_pe = ask_fair_pe(print_comparison(company))
     fair_pb = float(input("Enter a fair P/B ratio for this stock (e.g. 1.5): "))
 
     eps = ratios.calculate_earnings_per_share(income, balance)
