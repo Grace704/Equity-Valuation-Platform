@@ -58,21 +58,39 @@ def get_warning(methods_used):
     return (f"Only {len(methods_used)} of 3 methods worked (earnings or book value is "
             "negative or missing), so treat the verdict with caution")
 
-def summarize_valuation(pe_valuation, pb_valuation, graham_value, intrinsic_value,
-                         target_buy_price, current_price, expected_upside):
+def choose_intrinsic_value(earnings_per_share, average_value, dcf_value):
+    """Pick the value the verdict should use. Returns (value, what it is based on, warning)."""
+    if math.isnan(earnings_per_share):
+        return math.nan, "None", "Earnings data is missing, so there is no verdict"
+    if earnings_per_share <= 0:
+        return math.nan, "None", "The company is not making a profit, so there is no verdict"
+    if not math.isnan(dcf_value):
+        return dcf_value, "DCF Middle", "None"
+    return average_value, "Average of P/E, P/B and Graham", None
+
+def summarize_valuation(pe_valuation, pb_valuation, graham_value, dcf_value,
+                        earnings_per_share, current_price, margin_of_safety=0.25):
     methods_used = get_methods_used(pe_valuation, pb_valuation, graham_value)
+    average_value = calculate_intrinsic_value(pe_valuation, pb_valuation, graham_value)
+    intrinsic_value, based_on, warning = choose_intrinsic_value(
+        earnings_per_share, average_value, dcf_value)
+    if warning is None:
+        warning = get_warning(methods_used)
+    target_buy_price = calculate_target_buy_price(intrinsic_value, margin_of_safety)
     return {
         "PE Valuation": pe_valuation,
         "PB Valuation": pb_valuation,
         "Graham Value": graham_value,
+        "Average of P/E, P/B and Graham": average_value,
+        "DCF Middle": dcf_value,
         "Intrinsic Value": intrinsic_value,
-        "Target Buy Price (25% MoS)": target_buy_price,
+        "Based On": based_on,
+        f"Target Buy Price ({margin_of_safety:.0%} MoS)": target_buy_price,
         "Current Price": current_price,
-        "Expected Upside": expected_upside,
+        "Expected Upside": calculate_expected_upside(intrinsic_value, current_price),
         "Verdict": get_verdict(current_price, target_buy_price, intrinsic_value),
-        "Methods Used": ", ".join(methods_used) or "None",
-        "Warning": get_warning(methods_used)
-    }
+        "Warning": warning
+    }
 
 def calculate_average_fcf_per_share(cashflow, balance_sheet, years=3):
     """Average free cash flow per share, so one unusual year matters less."""
@@ -109,3 +127,32 @@ def calculate_dcf_range(fcf_per_share, growth_rate, required_return):
         "DCF Middle": calculate_dcf_value(fcf_per_share, growth_rate, required_return),
         "DCF High": calculate_dcf_value(fcf_per_share, growth_rate + 0.02, required_return - 0.01),
     }
+
+def calculate_past_growth(statement, row_name):
+    """Return (average yearly growth, number of years) from the oldest to the newest year."""
+    if row_name not in statement.index:
+        return math.nan, 0
+    values = [get_value(statement, row_name, year) for year in range(statement.shape[1])]
+    while values and math.isnan(values[-1]):
+        values.pop()  # Yahoo often adds an empty oldest year
+    years = len(values) - 1
+    if years < 1 or not (values[0] > 0 and values[-1] > 0):
+        return math.nan, max(years, 0)
+    return (values[0] / values[-1]) ** (1 / years) - 1, years
+
+def calculate_implied_growth(current_price, fcf_per_share, required_return):
+    """Yearly growth for 5 years that would make the DCF equal today's price.
+
+    Returns NaN if the answer is outside -50% to 100% a year.
+    """
+    low, high = -0.5, 1.0
+    if not (calculate_dcf_value(fcf_per_share, low, required_return) <= current_price
+            <= calculate_dcf_value(fcf_per_share, high, required_return)):
+        return math.nan
+    for _ in range(60):  # keep halving the gap until it is tiny
+        middle = (low + high) / 2
+        if calculate_dcf_value(fcf_per_share, middle, required_return) < current_price:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2

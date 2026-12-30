@@ -3,6 +3,9 @@ import math
 from data_loader import (
     download_price_data,
     download_financial_statements,
+    download_quarterly_statements,
+    use_complete_years,
+    get_latest_figures,
     get_currencies,
     check_currencies_match)
 
@@ -34,12 +37,11 @@ from valuation import (
     calculate_pe_valuation,
     calculate_pb_valuation,
     calculate_graham_value,
-    calculate_intrinsic_value,
-    calculate_target_buy_price,
-    calculate_expected_upside,
     summarize_valuation,
     calculate_average_fcf_per_share,
-    calculate_dcf_range)
+    calculate_dcf_range,
+    calculate_past_growth,
+    calculate_implied_growth)
 
 ticker = input("Enter the stock ticker symbol: ").upper()
 
@@ -74,7 +76,17 @@ try:
     print("Sharpe Ratio:")
     print(sharpe_ratio)
 
-    income_statement, balance_sheet, cashflow = download_financial_statements(ticker)
+    statements = download_financial_statements(ticker)
+    newest_date = statements[0].columns[0]
+    income_statement, balance_sheet, cashflow = use_complete_years(*statements)
+    latest_income, latest_balance, latest_cashflow, latest_period = get_latest_figures(
+        *download_quarterly_statements(ticker), income_statement, balance_sheet, cashflow)
+
+    year_used = income_statement.columns[0]
+    if year_used != newest_date:
+        print(f"NOTE: data for the year to {newest_date.date()} is incomplete, so it is not used.")
+    print(f"Yearly ratios use the year to {year_used.date()}.")
+    print(f"EPS, P/E, P/B and the valuation use the {latest_period}.")
     
     print("Income Statement:")
     print(income_statement.head())
@@ -101,15 +113,15 @@ try:
     print("Return on Assets:")
     print(return_on_assets)
 
-    earnings_per_share = calculate_earnings_per_share(income_statement, balance_sheet)
+    earnings_per_share = calculate_earnings_per_share(latest_income, latest_balance)
     print("Earnings Per Share:")
     print(earnings_per_share)
 
-    price_to_earnings = calculate_price_to_earnings_ratio(price, income_statement, balance_sheet)
+    price_to_earnings = calculate_price_to_earnings_ratio(price, latest_income, latest_balance)
     print("Price-to-Earnings Ratio:")
     print(price_to_earnings)
     
-    price_to_book = calculate_price_to_book_ratio(price, balance_sheet)
+    price_to_book = calculate_price_to_book_ratio(price, latest_balance)
     print("Price-to-Book Ratio:")
     print(price_to_book)
 
@@ -141,9 +153,10 @@ try:
     print("Free Cash Flow Growth:")
     print(free_cash_flow_growth)
 
-    book_value_per_share = calculate_book_value_per_share(balance_sheet)
+    book_value_per_share = calculate_book_value_per_share(latest_balance)
     current_price = price["Close"].dropna().iloc[-1]
 
+    print(f"\nToday's P/E is {price_to_earnings:.1f} and P/B is {price_to_book:.1f}.")
     fair_pe_ratio = float(input("Enter a fair P/E ratio for this stock (e.g. 15): "))
     fair_pb_ratio = float(input("Enter a fair P/B ratio for this stock (e.g. 1.5): "))
 
@@ -151,20 +164,9 @@ try:
     pb_valuation = calculate_pb_valuation(book_value_per_share, fair_pb_ratio)
     graham_value = calculate_graham_value(earnings_per_share, book_value_per_share)
 
-    intrinsic_value = calculate_intrinsic_value(pe_valuation, pb_valuation, graham_value)
-    target_buy_price = calculate_target_buy_price(intrinsic_value, margin_of_safety=0.25)
-    expected_upside = calculate_expected_upside(intrinsic_value, current_price)
-
-    valuation_summary = summarize_valuation(
-        pe_valuation, pb_valuation, graham_value,
-        intrinsic_value, target_buy_price, current_price, expected_upside)
-
-    print("\nValuation Summary:")
-    for key, value in valuation_summary.items():
-        print(f"{key}: {value}")
-
     print("\nDiscounted Cash Flow (DCF):")
-    fcf_per_share = calculate_average_fcf_per_share(cashflow, balance_sheet)
+    dcf_value = math.nan  # stays empty if the DCF is skipped
+    fcf_per_share = calculate_average_fcf_per_share(cashflow, latest_balance)
     if math.isnan(current_ratio):
         print("Skipped: no current assets or liabilities reported, which is typical of "
               "banks and insurers. DCF does not suit them.")
@@ -174,11 +176,36 @@ try:
         print("Skipped: average free cash flow is zero or negative.")
     else:
         print(f"Average free cash flow per share (3 years): {fcf_per_share:.2f}")
+        latest_fcf = calculate_average_fcf_per_share(latest_cashflow, latest_balance, years=1)
+        print(f"Free cash flow per share ({latest_period}): {latest_fcf:.2f}")
+        for name, statement, row in [("Revenue", income_statement, "Total Revenue"),
+                                     ("Free cash flow", cashflow, "Free Cash Flow")]:
+            past_growth, years = calculate_past_growth(statement, row)
+            if math.isnan(past_growth):
+                print(f"{name} growth in the past: not available")
+            else:
+                print(f"{name} growth in the past: {past_growth:.1%} a year over {years} years")
         growth_rate = float(input("Enter yearly growth for the next 5 years in % (e.g. 5): ")) / 100
         required_return = float(input("Enter the yearly return you want in % (e.g. 10): ")) / 100
-        for key, value in calculate_dcf_range(fcf_per_share, growth_rate, required_return).items():
+        dcf_range = calculate_dcf_range(fcf_per_share, growth_rate, required_return)
+        for key, value in dcf_range.items():
             print(f"{key}: {value:.2f}")
-        print(f"Current Price: {current_price:.2f}")
+        dcf_value = dcf_range["DCF Middle"]
+        implied_growth = calculate_implied_growth(current_price, fcf_per_share, required_return)
+        if math.isnan(implied_growth):
+            print("Growth needed to justify today's price: outside -50% to 100% a year")
+        else:
+            print(f"Growth needed to justify today's price: {implied_growth:.1%} a year for 5 years "
+                  f"(you entered {growth_rate:.1%})")
+
+    valuation_summary = summarize_valuation(
+        pe_valuation, pb_valuation, graham_value, dcf_value,
+        earnings_per_share, current_price)
+
+    print("\nValuation Summary:")
+    for key, value in valuation_summary.items():
+        print(f"{key}: {value}")
+    print("Note: these verdicts have not been tested against what prices did later.")
 
 except ValueError as error:
     print(error)

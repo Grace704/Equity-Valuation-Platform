@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(ROOT, "src"))
 
 import pandas as pd
+import data_loader
 import ratios
 import valuation
 
@@ -32,7 +33,7 @@ TICKERS = {
 FAIR_PE, FAIR_PB = 15, 1.5  # placeholders, only used to test the code
 
 
-def build_checks(price, income, balance, cashflow):
+def build_checks(price, income, balance, cashflow, latest_income, latest_balance):
     """Map each result name to a function that calculates it."""
     return {
         "net_margin": lambda: ratios.calculate_net_profit_margin(income),
@@ -43,20 +44,21 @@ def build_checks(price, income, balance, cashflow):
         "roe": lambda: ratios.calculate_return_on_equity(income, balance),
         "operating_margin": lambda: ratios.calculate_operating_margin(income),
         "asset_turnover": lambda: ratios.calculate_asset_turnover_ratio(income, balance),
-        "eps": lambda: ratios.calculate_earnings_per_share(income, balance),
-        "pe": lambda: ratios.calculate_price_to_earnings_ratio(price, income, balance),
-        "pb": lambda: ratios.calculate_price_to_book_ratio(price, balance),
+        "eps": lambda: ratios.calculate_earnings_per_share(latest_income, latest_balance),
+        "pe": lambda: ratios.calculate_price_to_earnings_ratio(price, latest_income, latest_balance),
+        "pb": lambda: ratios.calculate_price_to_book_ratio(price, latest_balance),
         "revenue_growth": lambda: ratios.calculate_revenue_growth(income),
         "net_income_growth": lambda: ratios.calculate_net_income_growth(income),
         "fcf_growth": lambda: ratios.calculate_free_cash_flow_growth(cashflow),
-        "book_value_ps": lambda: valuation.calculate_book_value_per_share(balance),
+        "book_value_ps": lambda: valuation.calculate_book_value_per_share(latest_balance),
     }
 
 
-def check_company(price, income, balance, cashflow):
+def check_company(price, income, balance, cashflow, latest_income, latest_balance):
     """Return (results, problems) for one company."""
     results, problems = {}, []
-    for name, calculate in build_checks(price, income, balance, cashflow).items():
+    for name, calculate in build_checks(
+            price, income, balance, cashflow, latest_income, latest_balance).items():
         try:
             results[name] = float(calculate())
         except Exception as error:
@@ -96,7 +98,14 @@ def main():
             statements = stock.financials, stock.balance_sheet, stock.cashflow
             if price.empty or any(s.empty for s in statements):
                 raise ValueError("price or statement data came back empty")
-            results, problems = check_company(price, *statements)
+            newest_date = statements[0].columns[0]
+            statements = data_loader.use_complete_years(*statements)
+            latest_income, latest_balance, _, _ = data_loader.get_latest_figures(
+                *data_loader.download_quarterly_statements(ticker), *statements)
+            results, problems = check_company(price, *statements, latest_income, latest_balance)
+            if statements[0].columns[0] != newest_date:
+                problems.append(f"NOTE: the year to {newest_date.date()} is incomplete, "
+                                f"so {statements[0].columns[0].date()} was used")
         except Exception as error:
             results, problems = {}, [f"DOWNLOAD {type(error).__name__}: {error}"]
         else:
