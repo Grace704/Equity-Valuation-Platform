@@ -136,19 +136,22 @@ def is_share_split(ratio):
     return size >= 1.2 and abs(simple / size - 1) < 0.0008
 
 
-def get_price_and_eps(close, splits, date, eps, filed_year):
+def get_price_and_eps(close, splits, date, year_end, eps, filed_year):
     """Return the real price on `date` and EPS for the same number of shares.
 
     Yahoo changes old prices after a split, and companies restate old EPS after one.
     """
     price = close.asof(date) * splits[splits.index > date].prod()
-    for split_date, ratio in splits[splits.index > date].items():
+    for split_date, ratio in splits[splits.index > year_end].items():
         if not is_share_split(ratio):
             continue
         if split_date.year == filed_year:
             return price, math.nan  # cannot tell if this EPS was already restated
-        if split_date.year < filed_year:
-            eps *= ratio
+        is_restated = split_date.year < filed_year
+        if is_restated and split_date > date:
+            eps *= ratio  # undo it, because the split had not happened yet
+        elif not is_restated and split_date <= date:
+            eps /= ratio  # the price already includes the split, but this EPS does not
     return price, eps
 
 
@@ -175,7 +178,8 @@ def build_table(fundamentals, details, prices, dates):
             gap = (year.name - years.index).days
             previous = years[(gap >= 355) & (gap <= 375)]
             last_three = years[(gap >= 0) & (gap <= 740)]["net_income"].dropna()
-            price, eps = get_price_and_eps(close, splits, date, year["eps"], year["eps_filed"])
+            price, eps = get_price_and_eps(
+                close, splits, date, year.name, year["eps"], year["eps_filed"])
             rows.append({
                 "date": date.date(), "ticker": ticker, "industry": industry,
                 "price": price, "eps": eps,

@@ -1,0 +1,15 @@
+{
+  "name": "DarkViolet-7c1e09b2.json",
+  "dataColors": [
+    "#A78BFA",
+    "#7F8499",
+    "#C9CCD6"
+  ],
+  "background": "#1C1E28",
+  "foreground": "#F2F3F7",
+  "foregroundNeutralSecondary": "#B4B8C5",
+  "foregroundNeutralTertiary": "#B4B8C5",
+  "backgroundLight": "#2E3140",
+  "backgroundNeutral": "#2E3140",
+  "tableAccent": "#A78BFA"
+}

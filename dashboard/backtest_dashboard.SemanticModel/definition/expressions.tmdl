@@ -1,0 +1,6 @@
+/// Change this if you move the project folder.
+expression ReportsFolder = "C:\Users\qigra\Equity-Valuation-Platform\reports" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: c5d10568-89c4-4662-a1fa-69ac153110b5
+
+	annotation PBI_ResultType = Text
+

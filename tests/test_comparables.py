@@ -112,10 +112,23 @@ def test_price_and_eps_use_the_same_shares():
     # 2-for-1 split in 2014. Yahoo shows 50 for a share that cost 100 in 2013
     close = pd.Series([50.0, 60.0], index=pd.to_datetime(["2013-06-28", "2015-06-30"]))
     splits = pd.Series([2.0], index=pd.to_datetime(["2014-06-09"]))
-    date = pd.Timestamp("2013-06-30")
-    assert get_price_and_eps(close, splits, date, 5, 2013) == (100, 5)  # filed before the split
-    assert get_price_and_eps(close, splits, date, 2.5, 2015) == (100, 5)  # restated after it
-    assert math.isnan(get_price_and_eps(close, splits, date, 5, 2014)[1])  # unclear
+    date, year_end = pd.Timestamp("2013-06-30"), pd.Timestamp("2012-12-31")
+    assert get_price_and_eps(close, splits, date, year_end, 5, 2013) == (100, 5)  # not restated
+    assert get_price_and_eps(close, splits, date, year_end, 2.5, 2015) == (100, 5)  # restated
+    assert math.isnan(get_price_and_eps(close, splits, date, year_end, 5, 2014)[1])  # unclear
+
+
+def test_split_between_the_report_and_the_price():
+    # Like Booking in 2026: the report came first, then the split, then the price date
+    close = pd.Series([50.0], index=pd.to_datetime(["2015-06-30"]))
+    splits = pd.Series([2.0], index=pd.to_datetime(["2015-04-01"]))
+    date, year_end = pd.Timestamp("2015-06-30"), pd.Timestamp("2014-12-31")
+    assert get_price_and_eps(close, splits, date, year_end, 5, 2014) == (50, 2.5)
+    assert math.isnan(get_price_and_eps(close, splits, date, year_end, 5, 2015)[1])  # unclear
+    assert get_price_and_eps(close, splits, date, year_end, 2.5, 2016) == (50, 2.5)  # restated
+    # A split before the year ended is already in the EPS
+    old = pd.Series([2.0], index=pd.to_datetime(["2014-04-01"]))
+    assert get_price_and_eps(close, old, date, year_end, 5, 2014) == (50, 5)
 
 
 def test_finds_the_true_effect_of_growth():

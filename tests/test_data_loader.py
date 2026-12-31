@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
-from data_loader import get_latest_figures, use_complete_years
+from data_loader import check_share_count, get_latest_figures, use_complete_years
 
 YEARS = pd.to_datetime(["2026-10-31", "2025-10-31", "2024-10-31"])
 QUARTERS = pd.to_datetime(["2026-10-31", "2026-07-31", "2026-04-30", "2026-01-31", "2025-10-31"])
@@ -72,3 +72,13 @@ def test_no_quarterly_data_uses_the_year():
     empty = pd.DataFrame()
     latest, _, _, _ = get_latest_figures(empty, empty, empty, *yearly())
     assert latest.loc["Net Income"].iloc[0] == 20
+
+
+def test_wrong_kind_of_share_is_refused():
+    with pytest.raises(ValueError, match="1.4 million shares"):
+        check_share_count("BRK-B", 1.4e6, 2124.5e6)
+
+
+@pytest.mark.parametrize("market_shares", [98e6, 104e6, None])
+def test_normal_share_count_is_allowed(market_shares):
+    check_share_count("AAPL", 100e6, market_shares)

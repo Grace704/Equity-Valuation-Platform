@@ -1,0 +1,128 @@
+table backtest
+	lineageTag: 26710971-7ed3-4dd6-8cfa-9be5256673ed
+
+	/// Average yearly return. Uses the full period if none is chosen, so periods are never mixed.
+	measure 'Return per year' =
+			VAR ChosenPeriod = SELECTEDVALUE(backtest[Period], "Full")
+			RETURN
+			    CALCULATE(AVERAGE(backtest[Annual return]), backtest[Period] = ChosenPeriod)
+		formatString: 0.0%
+		lineageTag: 4fdd22fa-cc8a-4bbf-b39d-a10d5b588e1c
+
+	/// How much more or less a rule earned per year than buy and hold, the benchmark.
+	measure 'Gap vs buy and hold' =
+			VAR Benchmark = CALCULATE([Return per year], backtest[Strategy] = "Buy and hold")
+			RETURN
+			    IF(SELECTEDVALUE(backtest[Strategy]) <> "Buy and hold", [Return per year] - Benchmark)
+		formatString: +0.0%;-0.0%;0.0%
+		lineageTag: bca43e76-9681-4b68-a77b-5f4a3cdf2d3d
+
+	/// Largest fall from a previous high.
+	measure 'Largest fall' =
+			VAR ChosenPeriod = SELECTEDVALUE(backtest[Period], "Full")
+			RETURN
+			    CALCULATE(AVERAGE(backtest[Max drawdown]), backtest[Period] = ChosenPeriod)
+		formatString: 0.0%
+		lineageTag: 5eabc3a1-948f-4c01-946a-b1754b951740
+
+	/// Return for each unit of risk. Higher is better.
+	measure 'Sharpe ratio' =
+			VAR ChosenPeriod = SELECTEDVALUE(backtest[Period], "Full")
+			RETURN
+			    CALCULATE(AVERAGE(backtest[Sharpe]), backtest[Period] = ChosenPeriod)
+		formatString: 0.00
+		lineageTag: 9e43cc43-3406-4da6-aea7-b4e8a1b04b6f
+
+	/// Number of buys and sells.
+	measure 'Number of trades' =
+			VAR ChosenPeriod = SELECTEDVALUE(backtest[Period], "Full")
+			RETURN
+			    CALCULATE(AVERAGE(backtest[Trades]), backtest[Period] = ChosenPeriod)
+		formatString: 0
+		lineageTag: 778681c3-9571-4712-8960-11d748b9ad52
+
+	/// Share of days the strategy owned the fund.
+	measure 'Time in the market' =
+			VAR ChosenPeriod = SELECTEDVALUE(backtest[Period], "Full")
+			RETURN
+			    CALCULATE(AVERAGE(backtest[Time invested]), backtest[Period] = ChosenPeriod)
+		formatString: 0%
+		lineageTag: 6e6071ed-cf4a-42a7-85b9-3c263f8da95a
+
+	column Ticker
+		dataType: string
+		lineageTag: 9b4b962f-175e-4783-b98e-444471c3ac3e
+		summarizeBy: none
+		sourceColumn: Ticker
+
+	column Strategy
+		dataType: string
+		lineageTag: 02ff2c01-3eb6-48f9-8ae2-6208e5be20d5
+		summarizeBy: none
+		sourceColumn: Strategy
+
+	column Period
+		dataType: string
+		lineageTag: 284c05a9-dd88-4939-9192-6949a5b5f223
+		summarizeBy: none
+		sourceColumn: Period
+
+	column 'Total return'
+		dataType: double
+		isHidden
+		lineageTag: 4a4eafac-902d-4df9-9f44-45c91a0288ce
+		summarizeBy: none
+		sourceColumn: Total return
+
+	column 'Annual return'
+		dataType: double
+		isHidden
+		lineageTag: d8e845ed-81d9-4aed-9a39-3809ed25ca86
+		summarizeBy: none
+		sourceColumn: Annual return
+
+	column Volatility
+		dataType: double
+		isHidden
+		lineageTag: c8c1351f-559a-42ee-a176-2bd2353669cf
+		summarizeBy: none
+		sourceColumn: Volatility
+
+	column Sharpe
+		dataType: double
+		isHidden
+		lineageTag: 781dc3ff-4817-43cd-965a-0778e33dafff
+		summarizeBy: none
+		sourceColumn: Sharpe
+
+	column 'Max drawdown'
+		dataType: double
+		isHidden
+		lineageTag: 00bfbb89-61ea-40fd-b410-2d097b43aebf
+		summarizeBy: none
+		sourceColumn: Max drawdown
+
+	column Trades
+		dataType: int64
+		isHidden
+		lineageTag: 98821421-a58b-4222-9f49-e03b526919d2
+		summarizeBy: none
+		sourceColumn: Trades
+
+	column 'Time invested'
+		dataType: double
+		isHidden
+		lineageTag: 27fd25b5-3a6a-4e3f-975f-19bd20111d15
+		summarizeBy: none
+		sourceColumn: Time invested
+
+	partition backtest = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(ReportsFolder & "\backtest.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+				    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Headers, {{"Ticker", type text}, {"Strategy", type text}, {"Period", type text}, {"Total return", type number}, {"Annual return", type number}, {"Volatility", type number}, {"Sharpe", type number}, {"Max drawdown", type number}, {"Trades", Int64.Type}, {"Time invested", type number}}, "en-US")
+				in
+				    Typed
+

@@ -1,0 +1,44 @@
+table growth_test
+	lineageTag: 9d937671-0e66-478f-9a38-e4d457d75382
+
+	/// Average of the typical errors in each test year.
+	measure 'Average typical error' = AVERAGE(growth_test[Typical error])
+		formatString: 0.0%
+		lineageTag: 3b89910e-3653-4324-95c0-2e3e2bf68045
+
+	column Year
+		dataType: int64
+		lineageTag: c5c4fbf4-b75b-4f4e-8b2b-706576178da7
+		summarizeBy: none
+		sourceColumn: Year
+
+	column 'Inside the 80% range'
+		dataType: double
+		isHidden
+		lineageTag: eff001c7-319a-42f4-a277-36ec691e720a
+		summarizeBy: none
+		sourceColumn: Inside the 80% range
+
+	column Method
+		dataType: string
+		lineageTag: 148e7706-1b7f-4fe2-a0c0-f796cf6ad756
+		summarizeBy: none
+		sourceColumn: Method
+
+	column 'Typical error'
+		dataType: double
+		isHidden
+		lineageTag: cd5b5fd9-1d29-4bc6-9e2d-2eec50510020
+		summarizeBy: none
+		sourceColumn: Typical error
+
+	partition growth_test = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(ReportsFolder & "\growth_test.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+				    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Headers, {{"Year", Int64.Type}, {"Inside the 80% range", type number}, {"Method", type text}, {"Typical error", type number}}, "en-US")
+				in
+				    Typed
+

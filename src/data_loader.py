@@ -97,3 +97,24 @@ def get_latest_figures(quarterly_income, quarterly_balance, quarterly_cashflow,
             return income, quarterly_balance[[end]], cash, f"four quarters to {end.date()}"
     return (income_statement.iloc[:, [0]], balance_sheet.iloc[:, [0]], cashflow.iloc[:, [0]],
             f"year to {newest_year.date()}")
+
+def get_market_shares(ticker):
+    """Number of shares implied by the company's market value and share price, or None."""
+    info = yf.Ticker(ticker).info
+    price = info.get("currentPrice") or info.get("regularMarketPrice")
+    value = info.get("marketCap")
+    return value / price if value and price else None
+
+def check_share_count(ticker, statement_shares, market_shares, limit=1.5):
+    """Raise ValueError if the statements count a different kind of share than the price.
+
+    For example, Berkshire Hathaway's statements count A shares, each worth 1,500 B shares.
+    """
+    if not market_shares or not statement_shares > 0:
+        print("NOTE: could not check the number of shares, so check the EPS yourself.")
+        return
+    if not 1 / limit <= statement_shares / market_shares <= limit:
+        raise ValueError(
+            f"Cannot value {ticker}: the statements count {statement_shares / 1e6:,.1f} million "
+            f"shares, but the market value implies {market_shares / 1e6:,.1f} million. This happens "
+            "with several share classes, foreign shares or a very recent share split.")

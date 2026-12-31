@@ -114,6 +114,11 @@ def main():
                 traded, reported = info.get("currency"), info.get("financialCurrency")
                 if traded != reported:
                     problems.append(f"MEANING pe, pb: price in {traded}, statements in {reported}")
+                data_loader.check_share_count(
+                    ticker, ratios.get_value(latest_balance, "Ordinary Shares Number"),
+                    data_loader.get_market_shares(ticker))
+            except ValueError as error:
+                problems.append(f"MEANING eps, pe, pb: {error}")
             except Exception as error:
                 problems.append(f"CHECK currency: could not compare ({type(error).__name__})")
         for problem in problems or ["no problems found"]:

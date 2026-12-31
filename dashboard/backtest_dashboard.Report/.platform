@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "backtest_dashboard"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "af1d2793-bdb4-4e46-abeb-0193e5566645"
+  }
+}

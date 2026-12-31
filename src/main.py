@@ -9,17 +9,20 @@ from dataclasses import dataclass
 import pandas as pd
 
 import comparables
+import growth_check
 import monte_carlo
 import price_statistics
 import ratios
 import valuation
 from data_loader import (
     check_currencies_match,
+    check_share_count,
     download_financial_statements,
     download_price_data,
     download_quarterly_statements,
     get_currencies,
     get_latest_figures,
+    get_market_shares,
     use_complete_years)
 
 
@@ -36,6 +39,7 @@ class Company:
     latest_period: str
     skipped_year: object = None  # date of a newest year that was incomplete
     ticker: str = ""
+    currency: str = "USD"
 
     @property
     def current_price(self):
@@ -46,15 +50,18 @@ def load_company(ticker):
     price, file_path = download_price_data(ticker)
 
     # Ratios and valuations are wrong if the price and statements use different currencies
-    check_currencies_match(ticker, *get_currencies(ticker))
+    traded, reported = get_currencies(ticker)
+    check_currencies_match(ticker, traded, reported)
     print(f"Saved price data to {file_path}")
 
     statements = download_financial_statements(ticker)
     newest_date = statements[0].columns[0]
     yearly = use_complete_years(*statements)
     latest = get_latest_figures(*download_quarterly_statements(ticker), *yearly)
+    check_share_count(ticker, ratios.get_value(latest[1], "Ordinary Shares Number"),
+                      get_market_shares(ticker))
     skipped_year = newest_date if yearly[0].columns[0] != newest_date else None
-    return Company(price, *yearly, *latest, skipped_year, ticker)
+    return Company(price, *yearly, *latest, skipped_year, ticker, reported)
 
 
 def calculate_price_statistics(price):
@@ -193,11 +200,62 @@ def print_comparison(company):
     return result["estimate"]
 
 
+def print_growth_check(company, required_return):
+    """Say if the growth behind today's price is realistic. Returns the realistic growth, or None."""
+    print("\nIs the growth behind this price realistic?")
+    pe = ratios.calculate_price_to_earnings_ratio(
+        company.price, company.latest_income, company.latest_balance)
+    if math.isnan(pe):
+        print("Skipped: the company needs to make a profit.")
+        return None
+    try:
+        history = growth_check.load_history(required_return=required_return)
+    except FileNotFoundError:
+        print("Skipped: data/peers.csv is missing. Run python src/build_peers.py to create it.")
+        return None
+    # The profit shows how large the company is compared with the US companies in the data
+    profit = ratios.get_value(company.latest_income, "Net Income")
+    result = growth_check.check_company(
+        history, pe, pd.Timestamp.today().year, required_return,
+        net_income=profit if company.currency == "USD" else None)
+    print(f"Needed: profit must grow {result['needed']:.1%} a year for 5 years "
+          f"to earn you {required_return:.0%} a year.")
+    print(f"Past: {result['reached']:.0%} of {result['similar']} similar cases grew that fast.")
+    print(f"Realistic: about {result['realistic']:.1%} a year. Most similar companies grew between "
+          f"{result['low']:.1%} and {result['high']:.1%}.")
+    return result["realistic"]
+
+
+def ask_growth(realistic):
+    if realistic is None:
+        return ask_percent("Enter yearly growth for the next 5 years in % (e.g. 5): ")
+    return ask_number(f"Enter yearly growth for the next 5 years in %, "
+                      f"or press Enter to use {realistic:.1%}: ", default=realistic * 100) / 100
+
+
+def ask_number(question, default=None, above=None):
+    """Ask until the answer is a number. Enter gives the default, if there is one."""
+    while True:
+        answer = input(question).strip().rstrip("%")
+        if not answer and default is not None:
+            return default
+        try:
+            number = float(answer)
+        except ValueError:
+            number = math.nan
+        if not math.isfinite(number):
+            print("Please enter a number, such as 10.")
+        elif above is not None and number <= above:
+            print(f"Please enter a number above {above}.")
+        else:
+            return number
+
+
 def ask_fair_pe(estimate):
     if estimate is None:
-        return float(input("Enter a fair P/E ratio for this stock (e.g. 15): "))
-    answer = input(f"Enter a fair P/E ratio, or press Enter to use {estimate:.1f}: ")
-    return float(answer) if answer.strip() else estimate
+        return ask_number("Enter a fair P/E ratio for this stock (e.g. 15): ", above=0)
+    return ask_number(f"Enter a fair P/E ratio, or press Enter to use {estimate:.1f}: ",
+                      default=estimate, above=0)
 
 
 def print_simulation(average_fcf, latest_fcf, growth_rate, required_return, current_price):
@@ -211,8 +269,8 @@ def print_simulation(average_fcf, latest_fcf, growth_rate, required_return, curr
           "that the price will fall.")
 
 
-def ask_percent(question):
-    return float(input(question)) / 100
+def ask_percent(question, above=None):
+    return ask_number(question, above=above) / 100
 
 
 def run_valuation(company):
@@ -222,7 +280,7 @@ def run_valuation(company):
     pb = ratios.calculate_price_to_book_ratio(company.price, balance)
     print(f"\nToday's P/E is {pe:.1f} and P/B is {pb:.1f}.")
     fair_pe = ask_fair_pe(print_comparison(company))
-    fair_pb = float(input("Enter a fair P/B ratio for this stock (e.g. 1.5): "))
+    fair_pb = ask_number("Enter a fair P/B ratio for this stock (e.g. 1.5): ", above=0)
 
     eps = ratios.calculate_earnings_per_share(income, balance)
     average_fcf = valuation.calculate_average_fcf_per_share(cashflow, balance)
@@ -237,10 +295,15 @@ def run_valuation(company):
         print(f"Free cash flow per share ({company.latest_period}): {latest_fcf:.2f}")
         print(describe_past_growth("Revenue", company.income, "Total Revenue"))
         print(describe_past_growth("Free cash flow", cashflow, "Free Cash Flow"))
-        growth_rate = ask_percent("Enter yearly growth for the next 5 years in % (e.g. 5): ")
     if method in (valuation.DCF, valuation.BANK):
-        required_return = ask_percent("Enter the yearly return you want in % (e.g. 10): ")
+        # Both methods assume 3% growth forever, so the return must be higher.
+        # The DCF also tries a return 1 point lower.
+        required_return = ask_percent("Enter the yearly return you want in % (e.g. 10): ",
+                                      above=4 if method == valuation.DCF else 3)
+    realistic = print_growth_check(company, required_return or growth_check.REQUIRED_RETURN)
     if method == valuation.DCF:
+        print()
+        growth_rate = ask_growth(realistic)
         print()
         for name, value in valuation.calculate_dcf_range(
                 average_fcf, growth_rate, required_return).items():

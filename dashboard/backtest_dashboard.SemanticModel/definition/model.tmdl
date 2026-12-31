@@ -1,0 +1,18 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	sourceQueryCulture: en-US
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation PBI_QueryOrder = ["growth_check","growth_test","backtest","ReportsFolder"]
+
+annotation PBI_ProTooling = ["DevMode"]
+
+ref table growth_check
+ref table growth_test
+ref table backtest
+
+ref cultureInfo en-US
+

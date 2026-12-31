@@ -38,12 +38,24 @@ def make_peers(count=100):
     return main.comparables.add_features(peers)
 
 
+def make_history(required_return=0.10):
+    """Companies whose profit really grew half as fast as their price needed."""
+    random = np.random.default_rng(0)
+    needed = random.uniform(-0.05, 0.4, 600)
+    actual = needed / 2 + random.normal(0, 0.05, 600)
+    return pd.DataFrame({"year": np.repeat([2018, 2019, 2020], 200), "ticker": "X",
+                         "industry": "28", "net_income": np.tile(np.arange(200.0), 3),
+                         "size": np.tile(np.arange(200) / 199 - 0.5, 3), "needed": needed, "actual": actual,
+                         "reached": (actual >= needed).astype(float)})
+
+
 @pytest.fixture
 def run(monkeypatch, capsys):
     def run_program(company, *answers):
         replies = iter(["TEST", *answers])
         monkeypatch.setattr(main, "load_company", lambda ticker: company)
         monkeypatch.setattr(main.comparables, "load_peers", make_peers)
+        monkeypatch.setattr(main.growth_check, "load_history", make_history)
         monkeypatch.setattr("builtins.input", lambda question: next(replies))
         main.main()
         assert next(replies, None) is None, "the program did not ask every expected question"
@@ -52,7 +64,7 @@ def run(monkeypatch, capsys):
 
 
 def test_normal_company(run):
-    output = run(make_company(), "15", "1.5", "5", "10")
+    output = run(make_company(), "15", "1.5", "10", "5")
     assert "Method: Discounted cash flow" in output
     assert "Today's price needs free cash flow" in output
     assert "Net Profit Margin: 0.2500" in output
@@ -76,13 +88,13 @@ def test_negative_cash_flow_uses_the_average(run):
 
 
 def test_unusual_cash_flow_gives_a_warning(run):
-    output = run(make_company(latest_fcf=100), "15", "1.5", "5", "10")
+    output = run(make_company(latest_fcf=100), "15", "1.5", "10", "5")
     assert "may be misleading" in output
     assert "Starting from the latest one gives" in output
 
 
 def test_no_buy_or_sell_verdicts_are_shown(run):
-    output = run(make_company(), "15", "1.5", "5", "10")
+    output = run(make_company(), "15", "1.5", "10", "5")
     assert "Undervalued" not in output and "Overvalued" not in output
 
 
@@ -96,7 +108,7 @@ def test_errors_are_explained(monkeypatch, capsys):
 
 
 def test_enter_uses_the_estimated_pe(run):
-    output = run(make_company(), "", "1.5", "5", "10")
+    output = run(make_company(), "", "1.5", "10", "5")
     estimate = float(output.split("Estimated P/E: ")[1].split(",")[0])
     value = float(output.split("PE Valuation: ")[1].split()[0])
     assert abs(value - estimate * 5) < 0.3  # EPS is 5, and the printed P/E is rounded
@@ -113,3 +125,42 @@ def test_missing_peer_data_is_explained(monkeypatch, capsys):
     monkeypatch.setattr(main.comparables, "load_peers", missing)
     assert main.print_comparison(make_company()) is None
     assert "build_peers.py" in capsys.readouterr().out
+
+
+def test_growth_check_is_shown(run):
+    output = run(make_company(), "15", "1.5", "10", "5")
+    # The P/E is 100 / 5 = 20
+    needed = float(main.growth_check.calculate_needed_growth(20, 0.10))
+    assert f"profit must grow {needed:.1%} a year" in output
+    assert "similar cases grew that fast" in output
+
+
+def test_enter_uses_the_realistic_growth(run):
+    output = run(make_company(), "15", "1.5", "10", "")
+    growth = float(output.split("Realistic: about ")[1].split("%")[0]) / 100
+    value = float(output.split("DCF Middle: ")[1].split()[0])
+    assert value == pytest.approx(main.valuation.calculate_dcf_value(4, growth, 0.10), rel=0.01)
+
+
+def test_growth_check_needs_a_profit(run):
+    assert "Skipped: the company needs to make a profit" in run(make_company(profit=-50), "15", "1.5")
+
+
+def test_missing_growth_data_is_explained(monkeypatch, capsys):
+    def missing(required_return):
+        raise FileNotFoundError
+    monkeypatch.setattr(main.growth_check, "load_history", missing)
+    assert main.print_growth_check(make_company(), 0.10) is None
+    assert "build_peers.py" in capsys.readouterr().out
+
+
+def test_typing_mistakes_are_asked_again(monkeypatch, capsys):
+    replies = iter(["abc", "", "nan", "-5", "12%"])
+    monkeypatch.setattr("builtins.input", lambda question: next(replies))
+    assert main.ask_number("?", above=0) == 12
+    assert capsys.readouterr().out.count("Please enter") == 4
+
+
+def test_enter_gives_the_default(monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda question: "")
+    assert main.ask_number("?", default=7.5) == 7.5
