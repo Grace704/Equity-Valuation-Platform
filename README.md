@@ -4,23 +4,19 @@
 
 **Solution:** this Python tool shows how much growth a stock's price needs, checks how often companies really achieve it, and learns from past mistakes to suggest a more realistic number.
 
-**Main result:** of the stocks that needed the most growth, **only 1 in 5 reached it** (457 US companies, prices from 2012 to 2021, assuming a 10% yearly return). See [Is the growth realistic?](#is-the-growth-realistic)
+**Main result:** of the stocks that needed the most growth, **only 1 in 5 reached it** (457 US companies, prices from 2012 to 2021, assuming a 10% yearly return). Companies that later stopped trading are missing from this number. Counting them, it could be anywhere from 15% to 40%, which is still less than half. See [Is the growth realistic?](#is-the-growth-realistic) and [what about companies that no longer trade?](#what-about-companies-that-no-longer-trade)
 
 This is a learning project, not investment advice. It does not predict which shares will do better: shares that needed the most growth earned about as much as the others.
 
 ## What it does
 
-- **Growth check (the main part):** turns today's price into the profit growth it needs, compares that with similar companies in the past, and gives a realistic growth number with a range
-- **Valuation:** discounted cash flow (DCF), which can use the realistic growth, plus P/E, P/B and Graham value
-- **Monte Carlo simulation:** runs the DCF 10,000 times with varied inputs to show how uncertain the estimate is
-- **Safety checks:** refuses to value a company if its share price and financial statements use different currencies, and warns when a valuation method can't be used
-- **Financial ratios and price statistics:** profitability, debt, efficiency, growth, volatility and Sharpe ratio
+**1. Growth check (the main part).** Turns today's price into the profit growth it needs, compares that with similar companies in the past, and gives a realistic growth number with a range.
 
-Supporting tests and side projects:
+**2. One estimated value.** Picks the method that suits the company, such as discounted cash flow (DCF), and suggests the realistic growth as its input. It refuses to value a company if the price and the financial statements use different currencies or different kinds of share.
 
-- **Company comparison:** estimates a fair P/E from about 400 US companies, with a range tested to hold about 80% of the time
-- **Trading rules backtest:** compares two simple trading rules with buying and holding
-- **Power BI dashboard:** `dashboard/backtest_dashboard.pbip` shows the growth check, with the trading rules on a second page
+**3. Details, only if you ask.** Financial statements, ratios, price statistics, a comparison with about 400 US companies, P/E, P/B and Graham values, and a Monte Carlo simulation of the DCF.
+
+The project also has a Power BI dashboard of the growth check (`dashboard/backtest_dashboard.pbip`) and a separate test of two simple trading rules.
 
 ## Setup
 
@@ -36,7 +32,7 @@ Run every command from the main project folder. All except the tests need an int
 
 | Command | What it does |
 |---|---|
-| `python src/main.py` | Analyzes and values one company |
+| `python src/main.py` | Checks the growth behind one company's price, then estimates its value |
 | `python src/growth_check.py` | Tests the growth check on past data (no internet needed) |
 | `python check_tickers.py` | Runs the calculations on 10 different companies and lists any problems |
 | `python src/backtest.py` | Tests the trading rules on 5 funds |
@@ -49,34 +45,24 @@ Run every command from the main project folder. All except the tests need an int
 `main.py` asks for:
 
 1. A ticker, such as `AAPL`
-2. A fair P/E (press Enter to use the estimate from similar companies) and a fair P/B
-3. The yearly return you want in %, and for the DCF also the yearly growth you expect for 5 years (press Enter to use the realistic growth from the growth check)
+2. The yearly return you want (press Enter for 10%)
+3. Only what the chosen method needs: the yearly growth for the DCF (press Enter to use the realistic growth), or a fair P/E and P/B when there is no positive cash flow
+4. Whether you want the details
 
 ## Example
 
-Part of the valuation output for AAPL on 30 December 2026, before the growth check was added, using P/E 15, P/B 1.5, 5% growth and a 10% return (rounded):
+Part of the output for AAPL on 30 December 2026, pressing Enter at every question:
 
 ```
-Revenue growth in the past: 7.7% a year over 3 years
-Free cash flow growth in the past: 11.0% a year over 3 years
-DCF Low: 101.48
-DCF Middle: 126.26
-DCF High: 160.63
+Is the growth behind this price realistic?
+Needed: profit must grow 26.5% a year for 5 years to earn you 10% a year.
+Past: 15% of 708 similar cases grew that fast.
+Realistic: about 13.9% a year. Most similar companies grew between -27.6% and 37.8%.
 
-Monte Carlo simulation (10,000 runs of the DCF with varied inputs):
-Middle value: 138.12
-80% of results are between 113.31 and 170.30.
-Today's price is higher than 100.0% of the results. This is not the chance that the price will fall.
-Growth needed to justify today's price: 30.4% a year for 5 years (you entered 5.0%)
-
-Method: Discounted cash flow
-Estimated Value: 126.26
-Current Price: 339.02
-
-What today's price means:
-- Today's price needs free cash flow to grow 30.4% a year for 5 years.
+Estimated value: 181.56 (from 145.80 to 231.09 with slightly different inputs)
+Current price: 339.98
 - Free cash flow growth in the past: 11.0% a year over 3 years.
-- Today's price is 169% above the estimate.
+- Today's price is 87% above the estimate.
 ```
 
 These inputs are only examples. Different inputs can change the result a lot.
@@ -282,7 +268,7 @@ Limits of this test:
 ## Project structure
 
 ```
-src/main.py           Asks for a ticker and prints the full analysis
+src/main.py           Growth check, then one estimate, then the details if you ask
 src/data_loader.py    Downloads data, picks complete periods and checks currencies
 src/ratios.py         Financial ratios
 src/valuation.py      Valuation methods

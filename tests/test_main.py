@@ -63,38 +63,58 @@ def run(monkeypatch, capsys):
     return run_program
 
 
-def test_normal_company(run):
-    output = run(make_company(), "15", "1.5", "10", "5")
+def test_growth_check_comes_first_and_details_are_hidden(run):
+    output = run(make_company(), "10", "5", "")
+    assert output.index("Is the growth behind this price realistic?") < output.index("Estimated value:")
     assert "Method: Discounted cash flow" in output
-    assert "Today's price needs free cash flow" in output
+    for detail in ("Net Profit Margin", "Monte Carlo", "Graham", "Balance Sheet:"):
+        assert detail not in output
+
+
+def test_details_show_everything_else(run):
+    output = run(make_company(), "10", "5", "y", "15", "1.5")
     assert "Net Profit Margin: 0.2500" in output
     assert "Monte Carlo simulation (10,000 runs" in output
+    assert "Today's price needs free cash flow" in output
+    assert "Balance Sheet:" in output
+    # EPS is 5 and book value is 30
+    assert "PE Valuation: 75.0000" in output and "PB Valuation: 45.0000" in output
+    assert "Graham Value: 58.0948" in output
 
 
-def test_bank_is_only_asked_for_the_return(run):
-    output = run(make_company(current_assets=float("nan")), "15", "1.5", "10")
+def test_enter_uses_a_return_of_10_percent(run):
+    assert run(make_company(), "", "5", "") == run(make_company(), "10", "5", "")
+
+
+def test_bank(run):
+    output = run(make_company(current_assets=float("nan")), "10", "y", "15", "1.5")
     # Book value is 30 and the price is 100: 100 / 30 * 7% + 3% = 26.3%
     assert "needs a return on equity of 26.3%. It is now 16.7%" in output
     assert "Monte Carlo" not in output
 
 
 def test_company_losing_money_gets_no_estimate(run):
-    output = run(make_company(profit=-50), "15", "1.5")
+    output = run(make_company(profit=-50), "10", "")
     assert "There is no estimate, because the company is not making a profit" in output
+    assert "nan" not in output
 
 
 def test_negative_cash_flow_uses_the_average(run):
-    assert "Method: Average of P/E" in run(make_company(fcf=-40), "15", "1.5")
+    # The P/E and P/B are asked once, even with the details
+    output = run(make_company(fcf=-40), "10", "15", "1.5", "y")
+    assert "Method: Average of P/E" in output
+    # (75 + 45 + 58.09) / 3
+    assert "Estimated value: 59.36" in output
 
 
 def test_unusual_cash_flow_gives_a_warning(run):
-    output = run(make_company(latest_fcf=100), "15", "1.5", "10", "5")
+    output = run(make_company(latest_fcf=100), "10", "5", "")
     assert "may be misleading" in output
     assert "Starting from the latest one gives" in output
 
 
 def test_no_buy_or_sell_verdicts_are_shown(run):
-    output = run(make_company(), "15", "1.5", "10", "5")
+    output = run(make_company(), "10", "5", "y", "15", "1.5")
     assert "Undervalued" not in output and "Overvalued" not in output
 
 
@@ -108,7 +128,7 @@ def test_errors_are_explained(monkeypatch, capsys):
 
 
 def test_enter_uses_the_estimated_pe(run):
-    output = run(make_company(), "", "1.5", "10", "5")
+    output = run(make_company(), "10", "5", "y", "", "1.5")
     estimate = float(output.split("Estimated P/E: ")[1].split(",")[0])
     value = float(output.split("PE Valuation: ")[1].split()[0])
     assert abs(value - estimate * 5) < 0.3  # EPS is 5, and the printed P/E is rounded
@@ -116,7 +136,7 @@ def test_enter_uses_the_estimated_pe(run):
 
 
 def test_company_losing_money_is_not_compared(run):
-    assert "Skipped: needs a profit" in run(make_company(profit=-50), "15", "1.5")
+    assert "Skipped: needs a profit" in run(make_company(profit=-50), "10", "y", "15", "1.5")
 
 
 def test_missing_peer_data_is_explained(monkeypatch, capsys):
@@ -128,7 +148,7 @@ def test_missing_peer_data_is_explained(monkeypatch, capsys):
 
 
 def test_growth_check_is_shown(run):
-    output = run(make_company(), "15", "1.5", "10", "5")
+    output = run(make_company(), "10", "5", "")
     # The P/E is 100 / 5 = 20
     needed = float(main.growth_check.calculate_needed_growth(20, 0.10))
     assert f"profit must grow {needed:.1%} a year" in output
@@ -136,14 +156,14 @@ def test_growth_check_is_shown(run):
 
 
 def test_enter_uses_the_realistic_growth(run):
-    output = run(make_company(), "15", "1.5", "10", "")
+    output = run(make_company(), "10", "", "")
     growth = float(output.split("Realistic: about ")[1].split("%")[0]) / 100
-    value = float(output.split("DCF Middle: ")[1].split()[0])
+    value = float(output.split("\nEstimated value: ")[1].split()[0])
     assert value == pytest.approx(main.valuation.calculate_dcf_value(4, growth, 0.10), rel=0.01)
 
 
 def test_growth_check_needs_a_profit(run):
-    assert "Skipped: the company needs to make a profit" in run(make_company(profit=-50), "15", "1.5")
+    assert "Skipped: the company needs to make a profit" in run(make_company(profit=-50), "10", "")
 
 
 def test_missing_growth_data_is_explained(monkeypatch, capsys):

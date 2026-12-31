@@ -1,4 +1,6 @@
-"""Analyze one company: price statistics, financial ratios and an estimated value.
+"""Check if the growth behind a share price is realistic, then estimate the share's value.
+
+Price statistics, ratios and the other valuation methods are shown only if you ask for details.
 
 Run from the main project folder:
     python src/main.py
@@ -107,6 +109,9 @@ def print_data_used(company):
               "so it is not used.")
     print(f"Yearly ratios use the year to {company.income.columns[0].date()}.")
     print(f"EPS, P/E, P/B and the valuation use the {company.latest_period}.")
+
+
+def print_statements(company):
     for name, statement in [("Income Statement", company.income),
                             ("Balance Sheet", company.balance),
                             ("Cash Flow Statement", company.cashflow)]:
@@ -121,17 +126,18 @@ def describe_past_growth(name, statement, row_name):
     return f"{name} growth in the past: {growth:.1%} a year over {years} years"
 
 
+def describe_needed_cash_flow(company, average_fcf, required_return):
+    needed = valuation.calculate_implied_growth(company.current_price, average_fcf, required_return)
+    if math.isnan(needed):
+        return "Today's price needs yearly free cash flow growth outside -50% to 100%."
+    return f"Today's price needs free cash flow to grow {needed:.1%} a year for 5 years."
+
+
 def describe_price(company, results, fair_pe, required_return):
     """Say what today's price assumes. These are facts, not a prediction."""
     price, method = company.current_price, results["Method"]
     lines = []
     if method == valuation.DCF:
-        average_fcf = valuation.calculate_average_fcf_per_share(company.cashflow, company.latest_balance)
-        needed = valuation.calculate_implied_growth(price, average_fcf, required_return)
-        if math.isnan(needed):
-            lines.append("Today's price needs yearly growth outside -50% to 100%.")
-        else:
-            lines.append(f"Today's price needs free cash flow to grow {needed:.1%} a year for 5 years.")
         lines.append(describe_past_growth("Free cash flow", company.cashflow, "Free Cash Flow") + ".")
     elif method == valuation.BANK:
         needed = valuation.calculate_implied_return_on_equity(
@@ -269,79 +275,124 @@ def print_simulation(average_fcf, latest_fcf, growth_rate, required_return, curr
           "that the price will fall.")
 
 
-def ask_percent(question, above=None):
-    return ask_number(question, above=above) / 100
+def ask_percent(question, default=None, above=None):
+    return ask_number(question, default=default, above=above) / 100
 
 
-def run_valuation(company):
-    """Ask for the inputs the chosen method needs, then print the estimate."""
-    income, balance, cashflow = company.latest_income, company.latest_balance, company.cashflow
+def ask_fair_ratios(company):
+    """Ask for a fair P/E and P/B, after showing today's and those of similar companies."""
+    income, balance = company.latest_income, company.latest_balance
     pe = ratios.calculate_price_to_earnings_ratio(company.price, income, balance)
     pb = ratios.calculate_price_to_book_ratio(company.price, balance)
-    print(f"\nToday's P/E is {pe:.1f} and P/B is {pb:.1f}.")
-    fair_pe = ask_fair_pe(print_comparison(company))
-    fair_pb = ask_number("Enter a fair P/B ratio for this stock (e.g. 1.5): ", above=0)
+    estimate = print_comparison(company)
+    print(f"Today's P/E is {pe:.1f} and P/B is {pb:.1f}.")
+    return ask_fair_pe(estimate), ask_number(
+        "Enter a fair P/B ratio for this stock (e.g. 1.5): ", above=0)
 
-    eps = ratios.calculate_earnings_per_share(income, balance)
-    average_fcf = valuation.calculate_average_fcf_per_share(cashflow, balance)
+
+def get_cash_flows(company):
+    """Free cash flow per share: (3-year average, latest)."""
+    balance = company.latest_balance
+    return (valuation.calculate_average_fcf_per_share(company.cashflow, balance),
+            valuation.calculate_average_fcf_per_share(company.latest_cashflow, balance, years=1))
+
+
+def print_estimate(company, required_return, realistic):
+    """Estimate the value with the one method that suits the company.
+
+    Asks only for the inputs that method needs. Returns (fair P/E, fair P/B, growth);
+    the ones that were not needed are None.
+    """
+    income, balance, cashflow = company.latest_income, company.latest_balance, company.cashflow
+    average_fcf, latest_fcf = get_cash_flows(company)
     has_current_assets = not math.isnan(ratios.calculate_current_ratio(company.balance))
-    method, reason = valuation.choose_method(eps, average_fcf, has_current_assets)
-    print(f"\nMethod: {method}, because {reason}.")
+    method, reason = valuation.choose_method(
+        ratios.calculate_earnings_per_share(income, balance), average_fcf, has_current_assets)
+    print("\nEstimated value:")
+    print(f"Method: {method}, because {reason}.")
 
-    growth_rate = required_return = warning = None
+    fair_pe = fair_pb = growth_rate = warning = None
     if method == valuation.DCF:
-        latest_fcf = valuation.calculate_average_fcf_per_share(company.latest_cashflow, balance, years=1)
-        print(f"Average free cash flow per share (3 years): {average_fcf:.2f}")
-        print(f"Free cash flow per share ({company.latest_period}): {latest_fcf:.2f}")
-        print(describe_past_growth("Revenue", company.income, "Total Revenue"))
-        print(describe_past_growth("Free cash flow", cashflow, "Free Cash Flow"))
-    if method in (valuation.DCF, valuation.BANK):
-        # Both methods assume 3% growth forever, so the return must be higher.
-        # The DCF also tries a return 1 point lower.
-        required_return = ask_percent("Enter the yearly return you want in % (e.g. 10): ",
-                                      above=4 if method == valuation.DCF else 3)
-    realistic = print_growth_check(company, required_return or growth_check.REQUIRED_RETURN)
-    if method == valuation.DCF:
-        print()
         growth_rate = ask_growth(realistic)
-        print()
-        for name, value in valuation.calculate_dcf_range(
-                average_fcf, growth_rate, required_return).items():
-            print(f"{name}: {value:.2f}")
-        print_simulation(average_fcf, latest_fcf, growth_rate, required_return, company.current_price)
         warning = valuation.get_cash_flow_warning(average_fcf, latest_fcf)
         if warning:
             other = valuation.calculate_dcf_value(latest_fcf, growth_rate, required_return)
             warning += "." if math.isnan(other) else f". Starting from the latest one gives {other:.2f}."
+    elif method == valuation.AVERAGE:
+        fair_pe, fair_pb = ask_fair_ratios(company)
 
-    results = valuation.value_company(income, balance, cashflow, has_current_assets,
-                                      fair_pe, fair_pb, growth_rate, required_return)
-    if warning:
-        results["Warning"] = warning
-    results["Current Price"] = company.current_price
-
-    print("\nValuation Summary:")
-    for name, value in results.items():
-        print(f"{name}: {value:.2f}" if isinstance(value, float) else f"{name}: {value}")
-    print("\nWhat today's price means:")
+    results = valuation.value_company(
+        income, balance, cashflow, has_current_assets,
+        math.nan if fair_pe is None else fair_pe, math.nan if fair_pb is None else fair_pb,
+        growth_rate, required_return)
+    warning = warning or results["Warning"]
+    print()
+    if method == valuation.DCF:
+        low, middle, high = valuation.calculate_dcf_range(
+            average_fcf, growth_rate, required_return).values()
+        print(f"Estimated value: {middle:.2f} (from {low:.2f} to {high:.2f} with slightly "
+              "different inputs)")
+    elif not math.isnan(results["Estimated Value"]):
+        print(f"Estimated value: {results['Estimated Value']:.2f}")
+    print(f"Current price: {company.current_price:.2f}")
+    if warning != "None":
+        print(f"Warning: {warning}")
     for line in describe_price(company, results, fair_pe, required_return):
         print(f"- {line}")
     print("\nThe estimate depends on your inputs and is not a prediction. In a test on 2010-2025 "
           "data,\nestimates like this did not reliably show which shares would do better. "
           "See the README.")
+    return fair_pe, fair_pb, growth_rate
+
+
+def print_details(company, required_return, fair_pe, fair_pb, growth_rate):
+    """Show the statements, ratios and other valuation methods."""
+    print("\nPrices:")
+    print(company.price.describe())
+    print_results(calculate_price_statistics(company.price))
+    print_statements(company)
+    print("\nRatios:")
+    print_results(calculate_ratios(company))
+
+    if growth_rate is not None:
+        average_fcf, latest_fcf = get_cash_flows(company)
+        print("\nMore about the DCF:")
+        print(f"Average free cash flow per share (3 years): {average_fcf:.2f}")
+        print(f"Free cash flow per share ({company.latest_period}): {latest_fcf:.2f}")
+        print(describe_past_growth("Revenue", company.income, "Total Revenue"))
+        print(describe_needed_cash_flow(company, average_fcf, required_return))
+        print_simulation(average_fcf, latest_fcf, growth_rate, required_return, company.current_price)
+
+    if fair_pe is None:
+        fair_pe, fair_pb = ask_fair_ratios(company)
+    eps = ratios.calculate_earnings_per_share(company.latest_income, company.latest_balance)
+    book_value = valuation.calculate_book_value_per_share(company.latest_balance)
+    print("\nOther methods:")
+    print_results({
+        "PE Valuation": valuation.calculate_pe_valuation(eps, fair_pe),
+        "PB Valuation": valuation.calculate_pb_valuation(book_value, fair_pb),
+        "Graham Value": valuation.calculate_graham_value(eps, book_value)})
+
+
+def analyze(company):
+    print_data_used(company)
+    # The DCF assumes 3% growth forever and also tries a return 1 point lower
+    default = growth_check.REQUIRED_RETURN * 100
+    required_return = ask_percent(
+        f"\nEnter the yearly return you want in %, or press Enter to use {default:.0f}%: ",
+        default=default, above=4)
+    realistic = print_growth_check(company, required_return)
+    used = print_estimate(company, required_return, realistic)
+    answer = input("\nType y to see the statements, ratios and other methods, "
+                   "or press Enter to finish: ")
+    if answer.strip().lower() in ("y", "yes"):
+        print_details(company, required_return, *used)
 
 
 def main():
     ticker = input("Enter the stock ticker symbol: ").upper()
     try:
-        company = load_company(ticker)
-        print(company.price.head())
-        print(company.price.describe())
-        print_results(calculate_price_statistics(company.price))
-        print_data_used(company)
-        print("\nRatios:")
-        print_results(calculate_ratios(company))
-        run_valuation(company)
+        analyze(load_company(ticker))
     except ValueError as error:
         print(error)
 
