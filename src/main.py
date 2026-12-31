@@ -177,21 +177,29 @@ def build_comparison_row(company, peers):
         "research": ratios.get_value(income, "Research And Development")}]))
 
 
+def get_comparison(company):
+    """Estimate the P/E from similar companies, or None if this company can't be compared."""
+    peers = comparables.load_peers()
+    row = build_comparison_row(company, peers)
+    result = comparables.estimate_pe(peers, row, pd.Timestamp.today())
+    if result is None:
+        return None
+    eps = row["eps"].iloc[0]
+    return {**result, "low_price": result["low"] * eps, "high_price": result["high"] * eps}
+
+
 def print_comparison(company):
     """Estimate the P/E from similar companies. Returns the estimate, or None."""
     print("\nComparison with similar companies:")
     try:
-        peers = comparables.load_peers()
+        result = get_comparison(company)
     except FileNotFoundError:
         print("Skipped: data/peers.csv is missing. Run python src/build_peers.py to create it.")
         return None
-    row = build_comparison_row(company, peers)
-    result = comparables.estimate_pe(peers, row, pd.Timestamp.today())
     if result is None:
         print("Skipped: needs a profit, positive equity and two years of revenue.")
         return None
-    eps, price = row["eps"].iloc[0], company.current_price
-    low, high = result["low"] * eps, result["high"] * eps
+    price, low, high = company.current_price, result["low_price"], result["high_price"]
     place = "inside" if low <= price <= high else "above" if price > high else "below"
     print(f"Estimated P/E: {result['estimate']:.1f}, from {result['companies']} US companies "
           f"on {result['date'].date()}")
@@ -206,24 +214,31 @@ def print_comparison(company):
     return result["estimate"]
 
 
-def print_growth_check(company, required_return):
-    """Say if the growth behind today's price is realistic. Returns the realistic growth, or None."""
-    print("\nIs the growth behind this price realistic?")
+def get_growth_check(company, required_return):
+    """Compare the growth today's price needs with the past, or None if there is no profit."""
     pe = ratios.calculate_price_to_earnings_ratio(
         company.price, company.latest_income, company.latest_balance)
     if math.isnan(pe):
-        print("Skipped: the company needs to make a profit.")
         return None
+    history = growth_check.load_history(required_return=required_return)
+    # The profit shows how large the company is compared with the US companies in the data
+    profit = ratios.get_value(company.latest_income, "Net Income")
+    return growth_check.check_company(
+        history, pe, pd.Timestamp.today().year, required_return,
+        net_income=profit if company.currency == "USD" else None)
+
+
+def print_growth_check(company, required_return):
+    """Say if the growth behind today's price is realistic. Returns the realistic growth, or None."""
+    print("\nIs the growth behind this price realistic?")
     try:
-        history = growth_check.load_history(required_return=required_return)
+        result = get_growth_check(company, required_return)
     except FileNotFoundError:
         print("Skipped: data/peers.csv is missing. Run python src/build_peers.py to create it.")
         return None
-    # The profit shows how large the company is compared with the US companies in the data
-    profit = ratios.get_value(company.latest_income, "Net Income")
-    result = growth_check.check_company(
-        history, pe, pd.Timestamp.today().year, required_return,
-        net_income=profit if company.currency == "USD" else None)
+    if result is None:
+        print("Skipped: the company needs to make a profit.")
+        return None
     print(f"Needed: profit must grow {result['needed']:.1%} a year for 5 years "
           f"to earn you {required_return:.0%} a year.")
     print(f"Past: {result['reached']:.0%} of {result['similar']} similar cases grew that fast.")
@@ -297,46 +312,61 @@ def get_cash_flows(company):
             valuation.calculate_average_fcf_per_share(company.latest_cashflow, balance, years=1))
 
 
+def choose_method(company):
+    """Pick the valuation method that suits the company. Returns (method, reason)."""
+    return valuation.choose_method(
+        ratios.calculate_earnings_per_share(company.latest_income, company.latest_balance),
+        get_cash_flows(company)[0],
+        not math.isnan(ratios.calculate_current_ratio(company.balance)))
+
+
+def calculate_estimate(company, required_return, growth_rate=None, fair_pe=math.nan, fair_pb=math.nan):
+    """Value the company. For the DCF, also give a low and high value and check the cash flow."""
+    results = valuation.value_company(
+        company.latest_income, company.latest_balance, company.cashflow,
+        not math.isnan(ratios.calculate_current_ratio(company.balance)),
+        fair_pe, fair_pb, growth_rate, required_return)
+    if results["Method"] == valuation.DCF:
+        average_fcf, latest_fcf = get_cash_flows(company)
+        results["Low"], _, results["High"] = valuation.calculate_dcf_range(
+            average_fcf, growth_rate, required_return).values()
+        warning = valuation.get_cash_flow_warning(average_fcf, latest_fcf)
+        if warning:
+            other = valuation.calculate_dcf_value(latest_fcf, growth_rate, required_return)
+            results["Warning"] = warning + (
+                "." if math.isnan(other) else f". Starting from the latest one gives {other:.2f}.")
+    return results
+
+
 def print_estimate(company, required_return, realistic):
     """Estimate the value with the one method that suits the company.
 
     Asks only for the inputs that method needs. Returns (fair P/E, fair P/B, growth);
     the ones that were not needed are None.
     """
-    income, balance, cashflow = company.latest_income, company.latest_balance, company.cashflow
-    average_fcf, latest_fcf = get_cash_flows(company)
-    has_current_assets = not math.isnan(ratios.calculate_current_ratio(company.balance))
-    method, reason = valuation.choose_method(
-        ratios.calculate_earnings_per_share(income, balance), average_fcf, has_current_assets)
+    method, reason = choose_method(company)
     print("\nEstimated value:")
     print(f"Method: {method}, because {reason}.")
 
-    fair_pe = fair_pb = growth_rate = warning = None
+    fair_pe = fair_pb = growth_rate = None
     if method == valuation.DCF:
         growth_rate = ask_growth(realistic)
-        warning = valuation.get_cash_flow_warning(average_fcf, latest_fcf)
-        if warning:
-            other = valuation.calculate_dcf_value(latest_fcf, growth_rate, required_return)
-            warning += "." if math.isnan(other) else f". Starting from the latest one gives {other:.2f}."
+        results = calculate_estimate(company, required_return, growth_rate)
     elif method == valuation.AVERAGE:
         fair_pe, fair_pb = ask_fair_ratios(company)
+        results = calculate_estimate(company, required_return, fair_pe=fair_pe, fair_pb=fair_pb)
+    else:
+        results = calculate_estimate(company, required_return)
 
-    results = valuation.value_company(
-        income, balance, cashflow, has_current_assets,
-        math.nan if fair_pe is None else fair_pe, math.nan if fair_pb is None else fair_pb,
-        growth_rate, required_return)
-    warning = warning or results["Warning"]
     print()
     if method == valuation.DCF:
-        low, middle, high = valuation.calculate_dcf_range(
-            average_fcf, growth_rate, required_return).values()
-        print(f"Estimated value: {middle:.2f} (from {low:.2f} to {high:.2f} with slightly "
-              "different inputs)")
+        print(f"Estimated value: {results['Estimated Value']:.2f} (from {results['Low']:.2f} to "
+              f"{results['High']:.2f} with slightly different inputs)")
     elif not math.isnan(results["Estimated Value"]):
         print(f"Estimated value: {results['Estimated Value']:.2f}")
     print(f"Current price: {company.current_price:.2f}")
-    if warning != "None":
-        print(f"Warning: {warning}")
+    if results["Warning"] != "None":
+        print(f"Warning: {results['Warning']}")
     for line in describe_price(company, results, fair_pe, required_return):
         print(f"- {line}")
     print("\nThe estimate depends on your inputs and is not a prediction. In a test on 2010-2025 "

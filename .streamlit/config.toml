@@ -1,0 +1,11 @@
+[server]
+# Only this computer can open the page
+address = "localhost"
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#257de0"

@@ -18,6 +18,8 @@ This is a learning project, not investment advice. It does not predict which sha
 
 The project also has a Power BI dashboard of the growth check (`dashboard/backtest_dashboard.pbip`) and a separate test of two simple trading rules.
 
+![The web page for AAPL on 30 December 2026](docs/app.png)
+
 ## Setup
 
 You need Python 3.11 or newer. From the main project folder, run:
@@ -32,7 +34,8 @@ Run every command from the main project folder. All except the tests need an int
 
 | Command | What it does |
 |---|---|
-| `python src/main.py` | Checks the growth behind one company's price, then estimates its value |
+| `python -m streamlit run src/app.py` | Opens the web page in your browser. Press Ctrl+C in the terminal to stop it |
+| `python src/main.py` | The same without a web page: checks the growth behind one company's price, then estimates its value |
 | `python src/growth_check.py` | Tests the growth check on past data (no internet needed) |
 | `python check_tickers.py` | Runs the calculations on 10 different companies and lists any problems |
 | `python src/backtest.py` | Tests the trading rules on 5 funds |
@@ -268,6 +271,7 @@ Limits of this test:
 ## Project structure
 
 ```
+src/app.py            Web page, using the calculations in main.py
 src/main.py           Growth check, then one estimate, then the details if you ask
 src/data_loader.py    Downloads data, picks complete periods and checks currencies
 src/ratios.py         Financial ratios

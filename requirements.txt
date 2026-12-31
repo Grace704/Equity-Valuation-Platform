@@ -3,3 +3,4 @@ pandas
 yfinance>=1.9.0
 pytest
 scikit-learn
+streamlit
