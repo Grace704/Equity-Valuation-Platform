@@ -9,6 +9,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import ratios
 from data_loader import check_currencies_match
 from ratios import (
+    calculate_cash_conversion,
     calculate_debt_to_assets_ratio,
     calculate_debt_to_equity_ratio,
     calculate_net_income_growth,
@@ -114,3 +115,9 @@ def test_ratio_value(calculate, inputs, expected):
 def test_ratio_with_zeros_gives_nan(calculate, inputs, expected):
     zeros = [data if data is PRICE else data * 0 for data in inputs]
     assert math.isnan(calculate(*zeros))
+
+
+def test_cash_conversion():
+    cashflow = pd.DataFrame([[80]], index=["Free Cash Flow"])
+    assert calculate_cash_conversion(cashflow, make_income(100)) == pytest.approx(0.8)
+    assert math.isnan(calculate_cash_conversion(cashflow, make_income(-100)))

@@ -5,7 +5,7 @@ Run from the main project folder (no internet needed):
 Results are printed and saved to reports/growth_check.csv and reports/growth_test.csv
 
 How it works:
-1. Read the price: how fast must profit grow for 5 years to justify it?
+1. Read the price: how fast must profit grow for 5 years to earn the return you want?
 2. Check the past: how fast did the profit of companies like this really grow?
 3. Correct: fit a line from needed growth and company size to actual growth, and use it
    to predict.
@@ -20,10 +20,12 @@ import os
 import numpy as np
 import pandas as pd
 
-from valuation import calculate_dcf_value
-
 YEARS = 5  # years of growth that are predicted, the same as in the DCF
 REQUIRED_RETURN = 0.10
+# After 5 years, about 30% of the gap between a P/E and the usual P/E was left. Measured on all
+# past cases. Using only the cases known in each year from 2017 to 2021 gives 26% to 33%.
+GAP_LEFT = 0.30
+PAID_OUT = 0.02  # dividends and share buybacks a year, as a share of the price (an assumption)
 COVERAGE = 0.80
 LOWEST_GROWTH = -0.60  # a company that ends with a loss counts as falling this much a year
 OTHER_RETURNS = (0.08, 0.09, 0.10, 0.11, 0.12)
@@ -32,14 +34,19 @@ MIN_COMPANIES = 100  # results needed before the line is fitted
 MARKET = "SPY"  # a fund that follows the 500 largest US companies
 
 
-def calculate_needed_growth(pe, required_return=REQUIRED_RETURN):
-    """Yearly profit growth for 5 years that would justify each P/E.
+def predict_later_pe(pe, usual_pe):
+    """The P/E to expect after 5 years: closer to the usual P/E than today."""
+    return usual_pe * (pe / usual_pe) ** GAP_LEFT
 
-    This is the DCF run backwards, treating all profit as cash for the owners.
+
+def calculate_needed_growth(pe, usual_pe, required_return=REQUIRED_RETURN, years=YEARS):
+    """Yearly profit growth that would earn an investor the required return.
+
+    The return comes from cash paid out and from a higher price, and price = profit x P/E.
+    So if the P/E is expected to fall, profit must grow faster than the price.
     """
-    growth = np.linspace(-0.5, 2.0, 2501)
-    value = [calculate_dcf_value(1.0, rate, required_return) for rate in growth]
-    return np.interp(pe, value, growth)
+    price_growth = 1 + required_return - PAID_OUT
+    return price_growth * (pe / predict_later_pe(pe, usual_pe)) ** (1 / years) - 1
 
 
 def get_actual_growth(income, later_income, years=YEARS):
@@ -61,13 +68,15 @@ def build_history(peers, required_return=REQUIRED_RETURN, years=YEARS):
     later["year"] -= years
     rows = rows[(rows["eps"] > 0) & (rows["net_income"] > 0) & (rows["price"] > 0)]
     rows = rows.merge(later, on=["ticker", "year"], how="left", validate="one_to_one")
-    rows["needed"] = calculate_needed_growth(rows["price"] / rows["eps"], required_return)
+    rows["pe"] = rows["price"] / rows["eps"]
+    rows["usual_pe"] = rows.groupby("year")["pe"].transform("median")
+    rows["needed"] = calculate_needed_growth(rows["pe"], rows["usual_pe"], required_return, years)
     rows["actual"] = get_actual_growth(rows["net_income"], rows["later_income"], years)
     rows["reached"] = (rows["actual"] >= rows["needed"]).astype(float).where(rows["actual"].notna())
     # Size compared with the other companies of that year: -0.5 is the smallest, 0.5 the largest
     rows["size"] = rows.groupby("year")["net_income"].rank(pct=True) - 0.5
-    return rows[["year", "ticker", "industry", "net_income", "size", "needed", "actual",
-                 "reached"]].reset_index(drop=True)
+    return rows[["year", "ticker", "industry", "net_income", "size", "pe", "usual_pe", "needed",
+                 "actual", "reached"]].reset_index(drop=True)
 
 
 def known_results(history, year, years=YEARS):
@@ -134,19 +143,23 @@ def get_range(errors, coverage=COVERAGE):
     return np.quantile(errors, share), np.quantile(errors, 1 - share)
 
 
-def make_predictor(history, year, years=YEARS, self_check=True):
-    """Return (line, low error, high error) using only what was known in `year`."""
+def get_tested_errors(history, year, years=YEARS, self_check=True):
+    """The errors to expect from a new prediction, using only what was known in `year`."""
     known = known_results(history, year, years)
     if len(known) < MIN_COMPANIES:
         raise ValueError(f"Only {len(known)} results were known in {year}.")
     errors = errors_of_old_predictions(history, year, years) if self_check else np.array([])
     if len(errors) < MIN_COMPANIES:
         errors = errors_of_hidden_years(known)
-    low, high = get_range(errors)
     # Companies of one year share the same economy, so few years say little about the next one.
-    # The range is wider when few years are known: 41% wider with 1 year, 5% with 10 years.
-    wider = math.sqrt(1 + 1 / known["year"].nunique())
-    return fit_line(known), low * wider, high * wider
+    # The errors are made larger when few years are known: 41% with 1 year, 5% with 10 years.
+    return errors * math.sqrt(1 + 1 / known["year"].nunique())
+
+
+def make_predictor(history, year, years=YEARS, self_check=True):
+    """Return (line, low error, high error) using only what was known in `year`."""
+    low, high = get_range(get_tested_errors(history, year, years, self_check))
+    return fit_line(known_results(history, year, years)), low, high
 
 
 def test_predictions(history, years=YEARS, self_check=True):
@@ -228,24 +241,51 @@ def summarize_missing(companies, results, reached):
         "growth_still_trades": growth["still trades"], "growth_stopped": growth["stopped trading"]}
 
 
-def check_company(history, pe, year, required_return=REQUIRED_RETURN, net_income=None):
+def find_similar(history, needed, year):
+    """The fifth of past cases whose needed growth was the closest."""
+    known = known_results(history, year)
+    return known.iloc[np.argsort((known["needed"] - needed).abs())[:len(known) // 5]]
+
+
+def load_profits(path="data/peers.csv"):
+    """Yearly profit of every company on each 30 June, by ticker and year."""
+    peers = pd.read_csv(path, usecols=["date", "ticker", "net_income"], parse_dates=["date"])
+    peers = peers[peers["date"].dt.month == 6]
+    return peers.set_index(["ticker", peers["date"].dt.year.rename("year")])["net_income"]
+
+
+def get_paths(similar, profits, needed, count=100, years=YEARS):
+    """Real yearly profits of `count` similar cases, as a multiple of their first profit.
+
+    The cases are spread evenly from the worst to the best result, so they show the same share
+    of successes as all the similar cases.
+    """
+    ordered = similar.sort_values("actual", kind="stable")
+    count = min(count, len(ordered))
+    picked = ordered.iloc[((np.arange(count) + 0.5) * len(ordered) / count).astype(int)]
+    rows = [{"case": case, "ticker": row.ticker, "start": row.year, "year": step,
+             "multiple": profits.get((row.ticker, row.year + step), math.nan) / row.net_income,
+             "reached": bool(row.actual >= needed)}
+            for case, row in enumerate(picked.itertuples()) for step in range(years + 1)]
+    return pd.DataFrame(rows).dropna(subset="multiple")
+
+
+def check_company(history, pe, usual_pe, year, required_return=REQUIRED_RETURN, net_income=None):
     """Compare the growth one company needs with what happened to companies like it.
 
-    `history` must be built with the same required_return. Without net_income (in US dollars),
-    the company is treated as middle-sized.
+    `usual_pe` is the middle P/E of all companies today. `history` must be built with the same
+    required_return. Without net_income (in US dollars), the company is treated as middle-sized.
     """
     if not pe > 0:
         return None
-    needed = float(calculate_needed_growth(pe, required_return))
+    needed = float(calculate_needed_growth(pe, usual_pe, required_return))
     line, low, high = make_predictor(history, year)
     newest = history.loc[history["year"] == history["year"].max(), "net_income"]
     size = 0.0 if net_income is None else float((newest <= net_income).mean()) - 0.5
     predicted = float(predict(line, needed, size)[0])
-    known = known_results(history, year)
-    # The fifth of past companies whose needed growth was the closest
-    similar = known.iloc[np.argsort((known["needed"] - needed).abs())[:len(known) // 5]]
+    similar = find_similar(history, needed, year)
     return {
-        "needed": needed, "realistic": predicted,
+        "needed": needed, "realistic": predicted, "later_pe": predict_later_pe(pe, usual_pe),
         "low": (1 + predicted) * math.exp(low) - 1, "high": (1 + predicted) * math.exp(high) - 1,
         "similar": len(similar), "similar_needed": float(similar["needed"].median()),
         "reached": float((similar["actual"] >= needed).mean())}

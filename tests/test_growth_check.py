@@ -8,7 +8,6 @@ import pytest
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import growth_check
-from valuation import calculate_dcf_value
 
 
 def make_history(years=range(2005, 2022), companies=200, seed=0):
@@ -35,10 +34,29 @@ def make_peers(**changes):
     return peers
 
 
-def test_needed_growth_is_the_dcf_backwards():
-    for growth in (-0.10, 0.05, 0.30):
-        pe = calculate_dcf_value(1.0, growth, 0.10)
-        assert growth_check.calculate_needed_growth(pe) == pytest.approx(growth, abs=0.001)
+def get_pe(needed):
+    """The P/E that needs this growth when the usual P/E is 20."""
+    price_growth = 1.10 - growth_check.PAID_OUT
+    return 20 * ((1 + needed) / price_growth) ** (5 / (1 - growth_check.GAP_LEFT))
+
+
+def test_needed_growth_earns_the_required_return():
+    for pe in (8, 20, 45):
+        profit = (1 + growth_check.calculate_needed_growth(pe, 20)) ** 5
+        price = profit * growth_check.predict_later_pe(pe, 20)  # the first profit is 1
+        assert (price / pe) ** (1 / 5) - 1 + growth_check.PAID_OUT == pytest.approx(0.10)
+
+
+def test_pe_moves_most_of_the_way_to_the_usual_one():
+    assert growth_check.predict_later_pe(20, 20) == pytest.approx(20)
+    assert 20 < growth_check.predict_later_pe(40, 20) < 30
+    assert 15 < growth_check.predict_later_pe(10, 20) < 20
+
+
+def test_usual_pe_is_the_middle_one_of_the_same_year():
+    peers = pd.concat([make_peers(ticker=name, price=price)
+                       for name, price in (("A", 50.0), ("B", 100.0), ("C", 400.0))])
+    assert (growth_check.build_history(peers)["usual_pe"] == 20).all()
 
 
 def test_actual_growth_uses_profit_five_years_later():
@@ -96,17 +114,17 @@ def test_groups_are_equal_and_in_order():
 
 def test_check_company():
     history = make_history()
-    result = growth_check.check_company(history, calculate_dcf_value(1.0, 0.30, 0.10), 2026)
+    result = growth_check.check_company(history, get_pe(0.30), 20, 2026)
     assert result["needed"] == pytest.approx(0.30, abs=0.001)
     assert result["realistic"] == pytest.approx(0.17, abs=0.01)
     assert result["low"] < result["realistic"] < result["high"]
     assert result["reached"] < 0.1
-    assert growth_check.check_company(history, float("nan"), 2026) is None
+    assert growth_check.check_company(history, float("nan"), 20, 2026) is None
 
 
 def test_check_company_uses_its_size():
-    history, pe = make_history(), calculate_dcf_value(1.0, 0.20, 0.10)
-    middle, large = (growth_check.check_company(history, pe, 2026, net_income=income)["realistic"]
+    history, pe = make_history(), get_pe(0.20)
+    middle, large = (growth_check.check_company(history, pe, 20, 2026, net_income=income)["realistic"]
                      for income in (None, 100))
     assert middle - large == pytest.approx(0.02, abs=0.01)
 

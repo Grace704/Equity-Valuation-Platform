@@ -19,7 +19,7 @@
               {
                 "textRuns": [
                   {
-                    "value": "457 US companies, prices from 2012 to 2021, results 5 years later. Assumes a 10% yearly return. Companies that stopped trading are missing. Returns cover the next 5 years. Errors cover 2017 to 2021 and do not change with the filter.",
+                    "value": "457 US companies, prices from 2012 to 2021, results 5 years later. Assumes a 10% yearly return, 2% of it paid out, and a P/E that moves towards the usual one. Companies that stopped trading are missing. Returns cover the next 5 years. Errors cover 2017 to 2021 and do not change with the filter.",
                     "textStyle": {
                       "fontFamily": "Segoe UI",
                       "fontSize": "12px",

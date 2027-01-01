@@ -136,4 +136,13 @@ def calculate_free_cash_flow_growth(cashflow_statement):
     if previous_free_cash_flow <= 0:
         return math.nan
     free_cash_flow_growth = (recent_free_cash_flow - previous_free_cash_flow) / previous_free_cash_flow
-    return free_cash_flow_growth
+    return free_cash_flow_growth
+
+
+def calculate_cash_conversion(cashflow_statement, income_statement):
+    """Free cash flow for each 1 of net income. Far below 1 means the profit is not turning into cash."""
+    free_cash_flow = get_value(cashflow_statement, "Free Cash Flow")
+    net_income = get_value(income_statement, "Net Income")
+    if not net_income > 0:
+        return math.nan
+    return free_cash_flow / net_income

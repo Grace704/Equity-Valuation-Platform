@@ -43,10 +43,16 @@ def make_history(required_return=0.10):
     random = np.random.default_rng(0)
     needed = random.uniform(-0.05, 0.4, 600)
     actual = needed / 2 + random.normal(0, 0.05, 600)
-    return pd.DataFrame({"year": np.repeat([2018, 2019, 2020], 200), "ticker": "X",
-                         "industry": "28", "net_income": np.tile(np.arange(200.0), 3),
+    return pd.DataFrame({"year": np.repeat([2018, 2019, 2020], 200), "ticker": [f"X{i}" for i in range(600)],
+                         "industry": "28", "net_income": np.tile(np.arange(1, 201.0), 3),
                          "size": np.tile(np.arange(200) / 199 - 0.5, 3), "needed": needed, "actual": actual,
                          "reached": (actual >= needed).astype(float)})
+
+
+def make_profits():
+    """Yearly profits that end at the real growth in make_history."""
+    return pd.Series({(row.ticker, row.year + step): row.net_income * (1 + row.actual) ** step
+                      for row in make_history().itertuples() for step in range(6)})
 
 
 @pytest.fixture
@@ -150,7 +156,8 @@ def test_missing_peer_data_is_explained(monkeypatch, capsys):
 def test_growth_check_is_shown(run):
     output = run(make_company(), "10", "5", "")
     # The P/E is 100 / 5 = 20
-    needed = float(main.growth_check.calculate_needed_growth(20, 0.10))
+    usual_pe = make_peers()["pe"].median()
+    needed = main.growth_check.calculate_needed_growth(20, usual_pe, 0.10)
     assert f"profit must grow {needed:.1%} a year" in output
     assert "similar cases grew that fast" in output
 
@@ -184,3 +191,72 @@ def test_typing_mistakes_are_asked_again(monkeypatch, capsys):
 def test_enter_gives_the_default(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda question: "")
     assert main.ask_number("?", default=7.5) == 7.5
+
+
+def test_pe_is_shown_next_to_the_usual_ones(run):
+    output = run(make_company(), "10", "5", "")
+    assert "Today's P/E: 20.0" in output  # 100 / 5
+    assert output.index("Today's P/E") < output.index("Is the growth behind")
+    assert f"all US companies in the data: {make_peers()['pe'].median():.1f}" in output
+    assert "broad industry" not in output  # this company is not in the data
+
+
+def test_company_is_not_part_of_its_own_usual_pe(monkeypatch):
+    peers = make_peers(7)
+    peers["pe"] = [500.0, 10, 11, 12, 13, 14, 90]
+    peers.loc[6, "industry"] = "35"
+    monkeypatch.setattr(main.comparables, "load_peers", lambda: peers)
+    company = make_company()
+    company.ticker = "P0"
+    typical = main.get_typical_pe(company)
+    assert (typical["industry"], typical["industry_companies"], typical["all"]) == (12, 5, 12.5)
+    company.ticker = "P6"  # the only company in its industry
+    assert main.get_typical_pe(company)["industry"] is None
+
+
+def test_loss_has_no_pe(run):
+    assert "Today's P/E: none, because there is no profit" in run(make_company(profit=-50), "10", "")
+
+
+def test_paths_match_the_share_that_reached_the_growth(monkeypatch):
+    monkeypatch.setattr(main.growth_check, "load_history", make_history)
+    monkeypatch.setattr(main.growth_check, "load_profits", make_profits)
+    check = main.get_growth_check(make_company(), 0.10)
+    paths = main.get_growth_paths(check["needed"], 0.10)
+    ends = paths[paths["year"] == 5]
+    assert len(ends) == 100
+    assert abs(ends["reached"].mean() - check["reached"]) <= 0.01
+    # A case is marked only if its line really ends at or above the needed line
+    assert (ends["reached"] == (ends["multiple"] >= (1 + check["needed"]) ** 5)).all()
+    assert (paths.loc[paths["year"] == 0, "multiple"] == 1).all()
+
+
+def test_missing_years_are_left_out_of_a_path():
+    similar = pd.DataFrame({"ticker": ["A"], "year": [2015], "net_income": [10.0], "actual": [0.1]})
+    profits = pd.Series({("A", 2015): 10.0, ("A", 2017): -5.0, ("A", 2020): 16.0})
+    paths = main.growth_check.get_paths(similar, profits, needed=0.05)
+    assert list(paths["year"]) == [0, 2, 5]
+    assert list(paths["multiple"]) == [1, -0.5, 1.6]
+
+
+def test_simulation_is_shown(run):
+    output = run(make_company(), "10", "5", "")
+    assert "Simulation: in 10,000 situations" in output and "(the sample mean)" in output
+
+
+def test_key_ratios_are_shown_first(run):
+    output = run(make_company(), "10", "5", "").split("Is the growth behind")[0]
+    assert "Net profit margin" in output and "Price-to-book" not in output
+    assert "Free cash flow / net income: 0.80" in output  # 40 of cash from a profit of 50
+
+
+def test_banks_get_price_to_book_instead():
+    key = main.get_key_ratios(make_company(current_assets=float("nan")))
+    assert "Price-to-book" in key and "Debt-to-equity" not in key
+    assert "Free cash flow / net income" not in key
+
+
+def test_pe_is_explained():
+    assert main.describe_pe(40, 20).startswith("Higher")
+    assert main.describe_pe(10, 20).startswith("Lower")
+    assert main.describe_pe(21, 20).startswith("Close")

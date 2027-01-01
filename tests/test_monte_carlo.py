@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
+import growth_check
+import monte_carlo
 from monte_carlo import simulate_dcf, summarize_simulation
 from valuation import calculate_dcf_value
 
@@ -49,3 +51,33 @@ def test_too_low_return_is_refused():
 def test_summary():
     result = list(summarize_simulation(np.arange(101.0), current_price=75).values())
     assert result == pytest.approx([10, 50, 90, 75 / 101])
+
+
+def test_growth_sample_mean_matches_the_expected_mean():
+    errors = np.log([0.5, 1.0, 1.0, 1.1])
+    growth = monte_carlo.simulate_growth(0.10, errors)
+    # 1.1 times each error: -45%, 10%, 10% and 21%, so the mean is -1%
+    assert growth.mean() == pytest.approx(-0.01, abs=0.01)
+    summary = monte_carlo.summarize_growth(growth, needed=0.20)
+    assert summary["average"] == growth.mean()
+    assert summary["middle"] == pytest.approx(0.10)
+    assert summary["reached"] == pytest.approx(0.25, abs=0.02)
+
+
+def test_growth_is_never_below_the_lowest():
+    assert monte_carlo.simulate_growth(0.0, np.array([-5.0])).min() == monte_carlo.LOWEST_GROWTH
+
+
+def test_growth_paths_end_at_the_simulated_growth():
+    growth = monte_carlo.simulate_growth(0.10, np.random.default_rng(0).normal(0, 0.2, 500))
+    paths = monte_carlo.draw_growth_paths(growth, needed=0.20)
+    start, end = paths[paths["year"] == 0], paths[paths["year"] == 5]
+    assert np.allclose(start["multiple"], 1)
+    assert (end["reached"] == (end["multiple"] >= 1.2 ** 5)).all()
+    assert abs(end["reached"].mean() - (growth >= 0.20).mean()) <= 0.01
+    middle = np.sort(growth)[len(growth) // 2]
+    assert end["multiple"].median() == pytest.approx((1 + middle) ** 5, rel=0.05)
+
+
+def test_lowest_growth_is_the_same_as_in_the_growth_check():
+    assert monte_carlo.LOWEST_GROWTH == growth_check.LOWEST_GROWTH

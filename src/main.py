@@ -177,6 +177,67 @@ def build_comparison_row(company, peers):
         "research": ratios.get_value(income, "Research And Development")}]))
 
 
+def get_typical_pe(company):
+    """Middle P/E of the other US companies: in the same broad industry, and of all of them.
+
+    The industry is None if it is unknown or has too few companies.
+    """
+    peers = comparables.load_peers()
+    newest = peers[peers["date"] == peers["date"].max()]
+    industry = newest.loc[newest["ticker"] == company.ticker, "industry"]
+    others = newest[(newest["ticker"] != company.ticker) & newest["pe"].notna()]
+    same = others[others["industry"].isin(industry)]
+    return {
+        "industry": float(same["pe"].median()) if len(same) >= comparables.MIN_INDUSTRY_SIZE else None,
+        "industry_companies": len(same),
+        "all": float(others["pe"].median()),
+        "date": newest["date"].iloc[0]}
+
+
+def print_pe(company):
+    pe = ratios.calculate_price_to_earnings_ratio(
+        company.price, company.latest_income, company.latest_balance)
+    print("\nToday's P/E: " + ("none, because there is no profit" if math.isnan(pe) else f"{pe:.1f}"))
+    try:
+        typical = get_typical_pe(company)
+    except FileNotFoundError:
+        return  # the growth check explains what to do
+    if typical["industry"] is not None:
+        print(f"Middle P/E of {typical['industry_companies']} companies in its broad industry: "
+              f"{typical['industry']:.1f}")
+    print(f"Middle P/E of all US companies in the data: {typical['all']:.1f}")
+    if not math.isnan(pe):
+        print(describe_pe(pe, typical["all"]))
+
+
+def describe_pe(pe, usual_pe):
+    if pe > usual_pe * 1.1:
+        return "Higher than usual: the price expects more growth than for most companies."
+    if pe < usual_pe * 0.9:
+        return "Lower than usual: the price expects less growth than for most companies."
+    return "Close to usual: the price expects about the same growth as for most companies."
+
+
+def get_key_ratios(company):
+    """The few ratios to look at first, as text.
+
+    Banks and insurers have no current ratio. Debt and free cash flow say little about them,
+    so they get price-to-book instead.
+    """
+    income, balance = company.income, company.balance
+    growth = ratios.calculate_revenue_growth(income)
+    margin = ratios.calculate_net_profit_margin(income)
+    key = {"Revenue growth": f"{growth:.1%}", "Net profit margin": f"{margin:.1%}"}
+    if math.isnan(ratios.calculate_current_ratio(balance)):
+        pb = ratios.calculate_price_to_book_ratio(company.price, company.latest_balance)
+        key["Price-to-book"] = f"{pb:.2f}"
+    else:
+        key["Debt-to-equity"] = f"{ratios.calculate_debt_to_equity_ratio(balance):.2f}"
+        cash = ratios.calculate_cash_conversion(company.cashflow, income)
+        key["Free cash flow / net income"] = f"{cash:.2f}"
+    return {name: "Unknown" if value.startswith("nan") else value for name, value in key.items()}
+
+
 def get_comparison(company):
     """Estimate the P/E from similar companies, or None if this company can't be compared."""
     peers = comparables.load_peers()
@@ -224,8 +285,23 @@ def get_growth_check(company, required_return):
     # The profit shows how large the company is compared with the US companies in the data
     profit = ratios.get_value(company.latest_income, "Net Income")
     return growth_check.check_company(
-        history, pe, pd.Timestamp.today().year, required_return,
+        history, pe, get_typical_pe(company)["all"], pd.Timestamp.today().year, required_return,
         net_income=profit if company.currency == "USD" else None)
+
+
+def simulate_growth(check, required_return):
+    """The same company in many situations. Returns (growth in each one, summary)."""
+    history = growth_check.load_history(required_return=required_return)
+    errors = growth_check.get_tested_errors(history, pd.Timestamp.today().year)
+    growth = monte_carlo.simulate_growth(check["realistic"], errors)
+    return growth, monte_carlo.summarize_growth(growth, check["needed"])
+
+
+def get_growth_paths(needed, required_return):
+    """What really happened to the profit of 100 past companies that needed similar growth."""
+    history = growth_check.load_history(required_return=required_return)
+    similar = growth_check.find_similar(history, needed, pd.Timestamp.today().year)
+    return growth_check.get_paths(similar, growth_check.load_profits(), needed)
 
 
 def print_growth_check(company, required_return):
@@ -240,10 +316,15 @@ def print_growth_check(company, required_return):
         print("Skipped: the company needs to make a profit.")
         return None
     print(f"Needed: profit must grow {result['needed']:.1%} a year for 5 years "
-          f"to earn you {required_return:.0%} a year.")
+          f"to earn you {required_return:.0%} a year. This expects a P/E of about "
+          f"{result['later_pe']:.0f} by then.")
     print(f"Past: {result['reached']:.0%} of {result['similar']} similar cases grew that fast.")
     print(f"Realistic: about {result['realistic']:.1%} a year. Most similar companies grew between "
           f"{result['low']:.1%} and {result['high']:.1%}.")
+    growth, summary = simulate_growth(result, required_return)
+    print(f"Simulation: in {len(growth):,} situations, growth was {summary['average']:.1%} a year on "
+          f"average (the sample mean) and {summary['middle']:.1%} in the middle. "
+          f"{summary['reached']:.0%} reached the growth needed.")
     return result["realistic"]
 
 
@@ -406,6 +487,10 @@ def print_details(company, required_return, fair_pe, fair_pb, growth_rate):
 
 def analyze(company):
     print_data_used(company)
+    print_pe(company)
+    print("\nKey ratios (last full year):")
+    for name, value in get_key_ratios(company).items():
+        print(f"{name}: {value}")
     # The DCF assumes 3% growth forever and also tries a return 1 point lower
     default = growth_check.REQUIRED_RETURN * 100
     required_return = ask_percent(

@@ -1,16 +1,16 @@
 # Equity Valuation Platform
 
-**Problem:** investors often pay for growth that never happens.
+**Problem:** it is hard to tell if the growth behind a stock's price is realistic.
 
-**Solution:** this Python tool shows how much growth a stock's price needs, checks how often companies really achieve it, and learns from past mistakes to suggest a more realistic number.
+**Solution:** this Python tool works out the growth the price needs, then checks it against what similar companies really achieved.
 
-**Main result:** of the stocks that needed the most growth, **only 1 in 5 reached it** (457 US companies, prices from 2012 to 2021, assuming a 10% yearly return). Companies that later stopped trading are missing from this number. Counting them, it could be anywhere from 15% to 40%, which is still less than half. See [Is the growth realistic?](#is-the-growth-realistic) and [what about companies that no longer trade?](#what-about-companies-that-no-longer-trade)
+**Main result:** of the stocks that needed the most growth, **about 4 in 10 reached it** (457 US companies, prices from 2012 to 2021, assuming a 10% yearly return). When the growth happened, the shares of all companies earned about 15% a year. When it did not, they earned about 7%. See [Is the growth realistic?](#is-the-growth-realistic)
 
 This is a learning project, not investment advice. It does not predict which shares will do better: shares that needed the most growth earned about as much as the others.
 
 ## What it does
 
-**1. Growth check (the main part).** Turns today's price into the profit growth it needs, compares that with similar companies in the past, and gives a realistic growth number with a range.
+**1. Growth check (the main part).** Shows the P/E next to the usual P/E of its industry and a few key ratios (revenue growth, profit margin, debt and how much profit turns into cash, or P/B for banks). It turns today's price into the profit growth it needs, compares that with similar companies in the past, and gives a realistic growth number with a range. A Monte Carlo simulation then shows the same company in 10,000 possible situations and gives the average growth. The web page can also show what really happened to 100 similar companies.
 
 **2. One estimated value.** Picks the method that suits the company, such as discounted cash flow (DCF), and suggests the realistic growth as its input. It refuses to value a company if the price and the financial statements use different currencies or different kinds of share.
 
@@ -18,7 +18,7 @@ This is a learning project, not investment advice. It does not predict which sha
 
 The project also has a Power BI dashboard of the growth check (`dashboard/backtest_dashboard.pbip`) and a separate test of two simple trading rules.
 
-![The web page for AAPL on 30 December 2026](docs/app.png)
+![The web page for AAPL on 31 December 2026](docs/app.png)
 
 ## Setup
 
@@ -54,18 +54,30 @@ Run every command from the main project folder. All except the tests need an int
 
 ## Example
 
-Part of the output for AAPL on 30 December 2026, pressing Enter at every question:
+Part of the output for AAPL on 31 December 2026, pressing Enter at every question:
 
 ```
-Is the growth behind this price realistic?
-Needed: profit must grow 26.5% a year for 5 years to earn you 10% a year.
-Past: 15% of 708 similar cases grew that fast.
-Realistic: about 13.9% a year. Most similar companies grew between -27.6% and 37.8%.
+Today's P/E: 37.1
+Middle P/E of 22 companies in its broad industry: 28.7
+Middle P/E of all US companies in the data: 23.4
+Higher than usual: the price expects more growth than for most companies.
 
-Estimated value: 181.56 (from 145.80 to 231.09 with slightly different inputs)
-Current price: 339.98
+Key ratios (last full year):
+Revenue growth: 15.1%
+Net profit margin: 27.6%
+Debt-to-equity: 0.71
+Free cash flow / net income: 1.03
+
+Is the growth behind this price realistic?
+Needed: profit must grow 15.2% a year for 5 years to earn you 10% a year. This expects a P/E of about 27 by then.
+Past: 35% of 708 similar cases grew that fast.
+Realistic: about 11.2% a year. Most similar companies grew between -27.3% and 35.7%.
+Simulation: in 10,000 situations, growth was 9.2% a year on average (the sample mean) and 12.9% in the middle. 45% reached the growth needed.
+
+Estimated value: 163.09 (from 130.99 to 207.58 with slightly different inputs)
+Current price: 337.81
 - Free cash flow growth in the past: 11.0% a year over 3 years.
-- Today's price is 87% above the estimate.
+- Today's price is 107% above the estimate.
 ```
 
 These inputs are only examples. Different inputs can change the result a lot.
@@ -74,20 +86,21 @@ These inputs are only examples. Different inputs can change the result a lot.
 
 `src/growth_check.py` does this in four steps:
 
-1. **Read the price.** It runs the DCF backwards to find how fast profit must grow for 5 years to justify the P/E.
+1. **Read the price.** It finds how fast profit must grow for 5 years to earn you the return you want (see the next section).
 2. **Check the past.** It finds how fast profit really grew over the next 5 years.
-3. **Correct.** Least squares learns how needed growth and company size relate to actual growth, and gives a more realistic number. It is fitted again each year, when new results are known.
+3. **Estimate.** Least squares learns how needed growth and company size relate to actual growth, and gives a realistic number. It is fitted again each year, when new results are known.
 4. **Self-check.** It compares its old predictions with what happened, and uses those errors to set the range around new ones.
 
-Every prediction in the test only uses results that were already known at the time.
+Every estimate in the test is fitted only on results that were already known at the time.
 
-For example, for a middle-sized company with a P/E of 30 and a 10% yearly return, `main.py` shows:
+### How the needed growth is calculated
 
-```
-Needed: profit must grow 20.6% a year for 5 years to earn you 10% a year.
-Past: 20% of 708 similar cases grew that fast.
-Realistic: about 13.2% a year. Most similar companies grew between -28.0% and 36.9%.
-```
+You earn money from cash paid out and from a higher share price, and price = profit x P/E. So the needed growth depends on what the P/E will be in 5 years:
+
+- **The P/E moves towards the usual one,** which is the middle P/E of all companies on that date. In the past, about 30% of the gap was left after 5 years. For example, with a usual P/E of 20, a P/E of 45 is expected to become about 25.
+- **Companies pay out 2% of the price a year** as dividends and share buybacks. This is an assumption, and the same for every company.
+
+**The first version was wrong.** It ran the DCF backwards, which quietly assumes that every P/E falls to about 15. It said that only 20% of the highest group reached the growth they needed. But 52% of those shares still earned 10% a year or more, so the growth was not really needed. Comparing the result with real share returns showed the mistake.
 
 ### Did the growth happen?
 
@@ -95,28 +108,35 @@ Realistic: about 13.2% a year. Most similar companies grew between -28.0% and 36
 
 | Growth needed | Needed (middle value) | Really happened | Share that reached it |
 |---|---|---|---|
-| Lowest | -5.7% | -3.1% | 56% |
-| Low | 3.8% | 4.7% | 52% |
-| Middle | 10.1% | 5.8% | 35% |
-| High | 16.0% | 9.1% | 27% |
-| Highest | 32.2% | 18.3% | **20%** |
+| Lowest | -1.9% | -3.1% | 48% |
+| Low | 4.0% | 4.7% | 53% |
+| Middle | 8.0% | 5.8% | 42% |
+| High | 11.9% | 9.1% | 41% |
+| Highest | 21.3% | 18.3% | **42%** |
 
-- **The more growth a price needed, the less often it happened.**
-- **Expensive companies did grow faster.** They just did not grow as fast as their price needed.
+- **More than half of the companies with a high growth need missed it.**
+- **Prices were still quite sensible on average.** Companies that needed more growth did grow faster, by almost as much as their price needed.
 
-The needed growth depends on the yearly return you want. The share that reached it changes a lot, but the highest group is always the least likely to reach it:
+The share for the highest group depends on the two assumptions. It is between 32% and 52% if 20% to 40% of the P/E gap is left and companies pay out 0% to 4% a year. It also depends on the return you want:
 
 | Growth needed | 8% return | 9% | 10% | 11% | 12% |
 |---|---|---|---|---|---|
-| Lowest | 69% | 63% | 56% | 51% | 44% |
-| Low | 74% | 65% | 52% | 42% | 33% |
-| Middle | 63% | 49% | 35% | 25% | 19% |
-| High | 53% | 40% | 27% | 18% | 12% |
-| Highest | 40% | 27% | 20% | 14% | 11% |
+| Lowest | 53% | 50% | 48% | 46% | 43% |
+| Low | 59% | 56% | 53% | 51% | 47% |
+| Middle | 50% | 46% | 42% | 38% | 34% |
+| High | 48% | 44% | 41% | 38% | 34% |
+| Highest | 47% | 44% | 42% | 39% | 37% |
 
-### Can you earn more by avoiding these shares?
+### Does the growth matter for the return?
 
-**No, not in this test.** This is what the shares earned a year over the next 5 years, with dividends:
+**Yes.** This is what the shares earned a year over the next 5 years, with dividends:
+
+| | Earned a year (middle value) | Earned 10% a year or more |
+|---|---|---|
+| Reached the growth needed | 15.4% | 70% |
+| Missed it | 7.3% | 38% |
+
+**But you can't earn more by simply avoiding shares that need a lot of growth.** All five groups earned about the same:
 
 | Growth needed | Earned a year (middle value) | Beat the market (SPY) |
 |---|---|---|
@@ -126,27 +146,22 @@ The needed growth depends on the yearly return you want. The share that reached 
 | High | 10.7% | 41% |
 | Highest | 10.6% | 41% |
 
-- **All five groups earned about the same.** So needing a lot of growth did not make a share a bad investment on average.
-- **The growth still mattered.** In the highest group, shares earned 17.8% a year when the growth happened, and 9.0% when it did not. You only know which one it was afterwards.
-
 The tool is for checking if your growth number is realistic, not for choosing shares.
 
-### How good are the predictions?
+### How good are the estimates?
 
 This is the typical error in points of yearly growth, averaged over 5 test years (2017 to 2021):
 
-| Prediction | Typical error |
+| Estimate | Typical error |
 |---|---|
-| Trust the price | 12.4 points |
+| Growth the price needs | 10.0 points |
+| **Realistic growth (used by the tool)** | **10.1 points** |
 | Same growth for every company | 11.5 points |
-| **Learned correction (used by the tool)** | **9.7 points** |
 
-- **The correction was better than trusting the price in 4 of 5 years,** and better than using the same growth for everyone in all 5.
-- **Using company size removed most of the error for very large companies.** Without it, predictions for the largest fifth were about 4 points too high. With it, the average is about 0.
-- **The 80% range held 82% of the time** (78% to 87% by year). It is made wider when only a few past years are known, because all companies in one year share the same economy. Before this change, it held 77%.
-- **The self-check did not clearly improve the range.** In a separate test on 3-year growth, where results come back sooner, the range held 79% of the time with it and 78% without it.
-
-The size and range changes were made after seeing the first test results, so these numbers may be a little too good. The 3-year test uses more years, and there the range still missed in some: it held only 68% of the time for 2018 prices.
+- **The realistic growth is not better than the growth the price needs.** With the first version of the formula it looked better (9.7 against 12.4 points), but it was mostly correcting the mistake in that formula.
+- **Its main use is the range.** The 80% range held 79% of the time (78% to 81% by year). It is made wider when only a few past years are known, because all companies in one year share the same economy.
+- **The self-check helped the range a little.** In a separate test on 3-year growth, where results come back sooner, the range held 78% of the time with it and 77% without it. It still held only 70% of the time for 2018 prices.
+- **For the largest fifth of companies,** the realistic growth was about 2 points too low.
 
 ### What about companies that no longer trade?
 
@@ -154,12 +169,14 @@ Prices of these companies are not freely available, but their old SEC reports ar
 
 - Of 759 large companies, 198 later stopped trading. Some failed, but others were bought or became private.
 - **They grew much less:** -1.0% a year (middle value), compared with 7.1% for companies that still trade. This only counts those that still reported results 5 years later.
-- Only 75% of the large profitable companies have a full result. If none of the missing ones reached their growth, the share for the highest group would be 15%. If all of them did, it would be 40%. So **even in the most positive case, less than half reached it.** This assumes the missing companies are spread equally over the groups.
+- Only 75% of the large profitable companies have a full result. If none of the missing ones reached their growth, the share for the highest group would be 32%. If all of them did, it would be 57%. This assumes the missing companies are spread equally over the groups.
 
 ### Limits
 
 - The missing companies are only estimated, not included in the tables above. The share returns may be too high for every group.
-- Needed growth treats all profit as cash for the owners, and assumes 3% yearly growth after year 5. Companies must keep some profit to grow, so the real need is often higher.
+- The 30% of the P/E gap is measured on all past cases, including later ones. It was stable: using only what was known in each year from 2017 to 2021 gives 26% to 33%.
+- The usual P/E is assumed to stay at today's level. If all P/Es fall, companies need more growth than shown.
+- The estimated value still uses a stricter DCF: 3% growth forever after 5 years, which often means a much lower P/E than the growth check expects. So the estimate can look low even when the needed growth looks realistic.
 - An unusually bad year makes both the needed and the later growth look high.
 - The range is wide, so treat the realistic growth as a rough guide.
 - The test years overlap, and 5 test years are few.
@@ -259,7 +276,8 @@ Limits of this test:
 
 ## Known limits
 
-- The Monte Carlo percentages are not real-world odds. They depend on the ranges set in `src/monte_carlo.py`, and it varies each input separately, although in reality they can move together.
+- The growth simulation adds errors the growth check really made in the past to the realistic growth. Its average is lower than its middle value, because a few very bad situations pull it down. It cannot see anything special about one company, such as a new product. The ups and downs between the first and last year are random.
+- The percentages of the DCF simulation are not real-world odds. They depend on the ranges set in `src/monte_carlo.py`, and it varies each input separately, although in reality they can move together.
 - The results depend heavily on the numbers you enter.
 - The DCF starts from a 3-year average, so unusual years can distort it. Compare it with the latest free cash flow, which the tool also prints.
 - P/B and Graham often give values that are too low for companies with few physical assets, such as software companies.
@@ -272,6 +290,7 @@ Limits of this test:
 
 ```
 src/app.py            Web page, using the calculations in main.py
+src/static/           The font of the web page and its licence
 src/main.py           Growth check, then one estimate, then the details if you ask
 src/data_loader.py    Downloads data, picks complete periods and checks currencies
 src/ratios.py         Financial ratios
@@ -281,7 +300,7 @@ src/comparables.py    P/E estimate and 80% range from similar companies
 src/build_peers.py    Downloads the company data for the comparison
 src/build_checks.py   Downloads share returns and finds companies that stopped trading
 src/range_backtest.py  Tests the P/E estimates and ranges
-src/monte_carlo.py    Monte Carlo simulation of the DCF
+src/monte_carlo.py    Monte Carlo simulations of profit growth and of the DCF
 src/price_statistics.py  Return and risk calculations
 src/indicators.py     Moving average and RSI
 src/backtest.py       Trading rule backtest
