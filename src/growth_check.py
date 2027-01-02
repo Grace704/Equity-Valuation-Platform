@@ -49,6 +49,11 @@ def calculate_needed_growth(pe, usual_pe, required_return=REQUIRED_RETURN, years
     return price_growth * (pe / predict_later_pe(pe, usual_pe)) ** (1 / years) - 1
 
 
+def calculate_return(growth, needed, required_return=REQUIRED_RETURN):
+    """Yearly return if profit grows by `growth`. Growing by `needed` earns the required return."""
+    return (1 + growth) / (1 + needed) * (1 + required_return - PAID_OUT) - 1 + PAID_OUT
+
+
 def get_actual_growth(income, later_income, years=YEARS):
     """Yearly profit growth. A later loss counts as LOWEST_GROWTH."""
     ratio = later_income.clip(lower=0) / income
@@ -289,6 +294,18 @@ def check_company(history, pe, usual_pe, year, required_return=REQUIRED_RETURN, 
         "low": (1 + predicted) * math.exp(low) - 1, "high": (1 + predicted) * math.exp(high) - 1,
         "similar": len(similar), "similar_needed": float(similar["needed"].median()),
         "reached": float((similar["actual"] >= needed).mean())}
+
+
+def load_report(path="reports/growth_check.csv"):
+    """The saved past cases. The web page and the Power BI dashboard both read this file."""
+    return pd.read_csv(path)
+
+
+def summarize_report(rows):
+    """The same numbers as the measures in the Power BI dashboard."""
+    return {"cases": len(rows), "needed": rows["Needed growth"].median(),
+            "actual": rows["Actual growth"].median(), "reached": rows["Reached"].mean(),
+            "earned": rows["Earned"].median()}
 
 
 def main():

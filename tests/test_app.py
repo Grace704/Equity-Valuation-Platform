@@ -1,6 +1,7 @@
 """Run the web page on made-up companies, without a browser or the internet."""
 import os
 
+import pandas as pd
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -8,6 +9,15 @@ from streamlit.testing.v1 import AppTest
 from test_main import main, make_company, make_history, make_peers, make_profits
 
 APP = os.path.join(os.path.dirname(__file__), "..", "src", "app.py")
+
+
+def make_report():
+    """Two companies over two years. AAA always reaches its growth, and BBB never does."""
+    return pd.DataFrame({
+        "Year": [2015, 2016, 2015, 2016], "Ticker": ["AAA", "AAA", "BBB", "BBB"],
+        "Needed growth": [0.05, 0.05, 0.20, 0.30], "Actual growth": [0.10, 0.10, 0.0, 0.0],
+        "Reached": [1, 1, 0, 0], "Group": ["Lowest", "Lowest", "Highest", "Highest"],
+        "Earned": [0.12, 0.12, 0.03, 0.03]})
 
 
 @pytest.fixture
@@ -22,6 +32,7 @@ def open_page(monkeypatch):
         monkeypatch.setattr(main.comparables, "load_peers", make_peers)
         monkeypatch.setattr(main.growth_check, "load_history", make_history)
         monkeypatch.setattr(main.growth_check, "load_profits", make_profits)
+        monkeypatch.setattr(main.growth_check, "load_report", make_report)
         page = AppTest.from_file(APP, default_timeout=60).run()
         page.text_input[0].set_value(ticker)
         page.button[0].click().run()
@@ -69,10 +80,11 @@ def test_new_company_starts_from_its_own_realistic_growth(open_page, monkeypatch
 
 def test_details_are_shown_only_when_asked(open_page):
     page = open_page(make_company())
-    assert not page.dataframe
+    before = len(page.dataframe)  # the trading rules table is always there
     page.toggle[0].set_value(True).run()
     assert not page.exception
-    assert len(page.dataframe) == 5  # ratios, price statistics and three statements
+    assert before == 1
+    assert len(page.dataframe) == before + 5  # ratios, price statistics and three statements
     text = get_text(page)
     assert "Similar companies suggest a P/E of" in text and "In 10,000 runs" in text
 
@@ -154,3 +166,54 @@ def test_key_ratios_are_shown(open_page):
     text = get_text(open_page(make_company()))
     assert "<b>0.80</b>Free cash flow / net income" in text
     assert "than usual:" in text or "Close to usual:" in text
+
+
+def get_control(items, label):
+    return next(item for item in items if item.label == label)
+
+
+def test_growth_guess_changes_the_return(open_page):
+    page = open_page(make_company())
+    check = main.get_growth_check(make_company(), 0.10)
+    slider = next(item for item in page.slider if item.label.startswith("Try your own guess"))
+    for guess in (0.0, 30.0):
+        slider.set_value(guess).run()
+        earned = main.growth_check.calculate_return(guess / 100, check["needed"], 0.10)
+        assert f"<b>{earned:.1%} a year</b>" in get_text(page)
+
+
+def test_past_results_can_be_filtered(open_page):
+    page = open_page(make_company())
+    assert "<b>4</b>Past cases" in get_text(page) and "<b>50%</b>Reached" in get_text(page)
+    get_control(page.slider, "Years of the prices").set_value((2016, 2016)).run()
+    assert "<b>2</b>Past cases" in get_text(page)
+    get_control(page.button_group, "Growth the price needed").set_value("Highest").run()
+    assert "<b>1</b>Past cases" in get_text(page) and "<b>0%</b>Reached" in get_text(page)
+    get_control(page.button_group, "Growth the price needed").set_value("Middle").run()
+    assert not page.exception  # no cases at all
+
+
+def test_searched_company_is_found_in_the_past_results(open_page):
+    page = open_page(make_company(), "AAA")
+    assert page.selectbox[0].value == "AAA"
+    assert "AAA (dark dots) reached what its price needed in 2 of 2 past cases" in get_text(page)
+    page.selectbox[0].set_value("BBB").run()
+    assert "BBB (dark dots) reached what its price needed in 0 of 2 past cases" in get_text(page)
+
+
+def test_trading_rules_can_be_compared(open_page):
+    page = open_page(make_company())
+    for name in ("Largest fall", "Return for the risk (Sharpe)"):
+        get_control(page.button_group, "Compare").set_value(name).run()
+        assert not page.exception
+        assert f"On {name[0].lower() + name[1:]}" in get_text(page)
+
+
+def test_power_bi_button_opens_the_dashboard(open_page, monkeypatch):
+    opened = []
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(os, "startfile", opened.append, raising=False)
+    page = open_page(make_company())
+    get_control(page.button, "Open in Power BI").click().run()
+    assert not page.exception
+    assert len(opened) == 1 and opened[0].endswith("backtest_dashboard.pbip")

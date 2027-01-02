@@ -452,7 +452,7 @@ def print_estimate(company, required_return, realistic):
         print(f"- {line}")
     print("\nThe estimate depends on your inputs and is not a prediction. In a test on 2010-2025 "
           "data,\nestimates like this did not reliably show which shares would do better. "
-          "See the README.")
+          "See docs/details.md.")
     return fair_pe, fair_pb, growth_rate
 
 

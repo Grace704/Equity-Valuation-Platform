@@ -167,3 +167,19 @@ def test_missing_companies():
     assert result["all_reached"] == pytest.approx(0.40)
     assert result["growth_still_trades"] == pytest.approx(2 ** (1 / 5) - 1)
     assert result["growth_stopped"] == 0
+
+
+def test_return_of_a_growth_guess():
+    needed = float(growth_check.calculate_needed_growth(40, 20, 0.10))
+    assert growth_check.calculate_return(needed, needed, 0.10) == pytest.approx(0.10)
+    # Work out the return from the profit and the later P/E
+    price = 1.05 ** 5 * growth_check.predict_later_pe(40, 20)
+    assert growth_check.calculate_return(0.05, needed, 0.10) == pytest.approx(
+        (price / 40) ** (1 / 5) - 1 + growth_check.PAID_OUT)
+
+
+def test_report_summary():
+    rows = pd.DataFrame({"Needed growth": [0.1, 0.2, 0.3], "Actual growth": [0.0, 0.3, 0.1],
+                         "Reached": [0, 1, 0], "Earned": [0.05, 0.2, float("nan")]})
+    result = growth_check.summarize_report(rows)
+    assert result == {"cases": 3, "needed": 0.2, "actual": 0.1, "reached": 1 / 3, "earned": 0.125}

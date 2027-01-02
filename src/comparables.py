@@ -2,7 +2,7 @@
 
 The estimate follows Bhojraj and Lee (2002): a regression turns a company's growth,
 profitability and risk into the P/E that companies like it have. The range follows the
-conformal method of Lei et al. (2018), with a width that depends on the company. See the README for what was taken from each paper.
+conformal method of Lei et al. (2018), with a width that depends on the company. See docs/details.md for what was taken from each paper.
 """
 import math
 

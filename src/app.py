@@ -4,6 +4,7 @@ Run from the main project folder:
     python -m streamlit run src/app.py
 """
 import math
+import os
 import re
 
 import altair as alt
@@ -20,6 +21,8 @@ import valuation
 BLUE, ORANGE = "#257de0", "#f47230"
 INK, GRID = "#16202e", "#e3e8ee"
 EXAMPLES = ["AAPL", "KO", "JPM", "NVDA"]
+DASHBOARD = os.path.abspath("dashboard/backtest_dashboard.pbip")
+RULE_COLORS = {"Buy and hold": "#257de0", "SMA 50/200": "#00b894", "RSI 30/70": "#6a4ce2"}
 
 STYLE = """<style>
 .stApp {background: #eaeff4;}
@@ -37,11 +40,13 @@ STYLE = """<style>
 .st-key-examples button:hover, .st-key-examples button:focus-visible {border-color: #fff; color: #fff;}
 
 /* White panels */
-.st-key-answer, .st-key-value, .st-key-past {
+.st-key-answer, .st-key-value, .st-key-past, .st-key-guess {
     background: #fff; border-radius: 14px; padding: clamp(1.1rem, 3vw, 2.25rem);}
 .st-key-value h3, .st-key-past h3 {padding-top: 0; text-wrap: balance;}
 .stApp [data-testid="stCaptionContainer"], .stApp [data-testid="stCaptionContainer"] p {
     color: #55606e; opacity: 1;}
+.st-key-guess {background: #f1f5f9; padding: 1.1rem 1.4rem 2.1rem;}
+.result {font-size: 1.25rem; line-height: 1.45;}
 .company {font-size: 1.05rem; color: #55606e; margin-bottom: .75rem;}
 .company b {color: #16202e; font-size: 1.35rem; margin-right: .35rem;}
 .facts {display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 1rem 1.5rem;
@@ -79,9 +84,14 @@ def get_comparison(ticker, _company):
         return None
 
 
-@st.cache_data(ttl=3600)
-def summarize_past():
-    return growth_check.summarize_groups(growth_check.load_history()).reset_index()
+@st.cache_data(ttl=60)
+def load_report():
+    return growth_check.load_report()
+
+
+@st.cache_data(ttl=60)
+def load_trading_rules():
+    return pd.read_csv("reports/backtest.csv")
 
 
 def write_html(text):
@@ -159,20 +169,68 @@ def draw_paths(paths, needed, realistic, years=growth_check.YEARS):
     return alt.layer(*layers).properties(height=330)
 
 
-def draw_past(groups):
+def draw_past(groups, chosen):
+    """One bar for each group. The chosen group is darker; all are dark if none is chosen."""
+    groups = groups.assign(on=(groups["group"] == chosen) | (chosen == "All"))
     base = alt.Chart(groups).encode(
-        x=alt.X("reached:Q", axis=None, scale=alt.Scale(domain=[0, 0.7])),
+        x=alt.X("reached:Q", axis=None, scale=alt.Scale(domain=[0, 1.25 * groups["reached"].max()])),
         y=alt.Y("group:N", sort=growth_check.GROUPS, axis=alt.Axis(
             title=None, domain=False, ticks=False, labelFontSize=15, labelColor=INK, labelPadding=10)),
         tooltip=[alt.Tooltip("group:N", title="Growth needed"),
                  alt.Tooltip("reached:Q", format=".0%", title="Reached it"),
                  alt.Tooltip("needed:Q", format=".1%", title="Middle growth needed"),
                  alt.Tooltip("actual:Q", format=".1%", title="Middle real growth"),
-                 alt.Tooltip("companies:Q", format=",", title="Cases")])
-    bars = base.mark_bar(color=BLUE, size=22, cornerRadiusEnd=4)
+                 alt.Tooltip("earned:Q", format=".1%", title="Shares earned a year"),
+                 alt.Tooltip("cases:Q", format=",", title="Cases")])
+    bars = base.mark_bar(color=BLUE, size=22, cornerRadiusEnd=4).encode(
+        opacity=alt.condition("datum.on", alt.value(1), alt.value(0.25)))
     labels = base.mark_text(align="left", dx=8, fontSize=15, fontWeight=600, color=INK).encode(
         text=alt.Text("reached:Q", format=".0%"))
-    return (bars + labels).properties(height=230)
+    return (bars + labels).properties(height=330)
+
+
+def draw_cases(rows, ticker):
+    """Every past case: the growth its price needed, and the growth that really happened."""
+    rows = rows.assign(Result=rows["Reached"].map({1: "Reached it", 0: "Missed it"}))
+    # The few cases outside these limits are not drawn
+    x = alt.X("Needed growth:Q", scale=alt.Scale(domain=[-0.15, 0.45], nice=False), axis=alt.Axis(
+        title="Growth the price needed, a year", format=".0%", gridColor=GRID, domain=False, ticks=False))
+    y = alt.Y("Actual growth:Q", scale=alt.Scale(domain=[-0.65, 0.8], nice=False), axis=alt.Axis(
+        title="Growth that really happened, a year", format=".0%", gridColor=GRID, domain=False,
+        ticks=False))
+    tooltip = [alt.Tooltip("Ticker:N", title="Company"), alt.Tooltip("Year:Q", title="Price in June", format="d"),
+               alt.Tooltip("Needed growth:Q", format=".1%"), alt.Tooltip("Actual growth:Q", format=".1%"),
+               alt.Tooltip("Earned:Q", title="Shares earned a year", format=".1%")]
+    dots = alt.Chart(rows).mark_circle(size=45, clip=True).encode(
+        x=x, y=y, tooltip=tooltip, opacity=alt.value(0.18 if ticker else 0.45),
+        color=alt.Color("Result:N", scale=alt.Scale(
+            domain=["Reached it", "Missed it"], range=[BLUE, "#8a97a8"]),
+            legend=alt.Legend(title=None, orient="top", symbolOpacity=1)))
+    line = alt.Chart(pd.DataFrame({"Needed growth": [-0.15, 0.45], "Actual growth": [-0.15, 0.45]})).mark_line(
+        color=ORANGE, strokeWidth=2.5).encode(x=x, y=y)
+    layers = [dots, line]
+    if ticker:
+        layers.append(alt.Chart(rows[rows["Ticker"] == ticker]).mark_circle(
+            size=130, opacity=1, color=INK, stroke="white", strokeWidth=2, clip=True).encode(
+                x=x, y=y, tooltip=tooltip))
+    return alt.layer(*layers).properties(height=360)
+
+
+def draw_rules(rows, measure, number_format):
+    strategies = list(RULE_COLORS)
+    return alt.Chart(rows).mark_bar(cornerRadiusEnd=4).encode(
+        x=alt.X("Ticker:N", sort=None, axis=alt.Axis(
+            title=None, labelAngle=0, domain=False, ticks=False, labelFontSize=14, labelColor=INK)),
+        xOffset=alt.XOffset("Strategy:N", sort=strategies, scale=alt.Scale(paddingInner=0.12)),
+        y=alt.Y(f"{measure}:Q", axis=alt.Axis(
+            title=None, format=number_format, gridColor=GRID, domain=False, ticks=False)),
+        color=alt.Color("Strategy:N", sort=strategies, scale=alt.Scale(
+            domain=strategies, range=list(RULE_COLORS.values())),
+            legend=alt.Legend(title=None, orient="top")),
+        tooltip=["Ticker:N", "Strategy:N", alt.Tooltip(f"{measure}:Q", format=number_format),
+                 alt.Tooltip("Trades:Q", format=".0f"),
+                 alt.Tooltip("Time invested:Q", format=".0%", title="Time in the market")],
+    ).properties(height=340)
 
 
 def draw_dots(reached, text):
@@ -224,6 +282,21 @@ def describe_growth(check):
             f'Realistic is about <span class="usual">{usual}</span>.')
 
 
+@st.fragment  # moving the slider only redraws this part
+def show_guess(ticker, check, growth, required_return):
+    """Turn the user's own growth guess into a yearly return."""
+    with st.container(key="guess"):
+        start = min(max(round(check["realistic"] * 200) / 2, -20.0), 60.0)
+        guess = st.slider(f"Try your own guess: how fast will {ticker}'s profit grow a year?",
+                          -20.0, 60.0, start, 0.5, format="%.1f%%", key=f"guess {ticker}") / 100
+        earned = growth_check.calculate_return(guess, check["needed"], required_return)
+        place = "more" if earned > required_return else "less"
+        write_html(
+            f'<div class="result">You would earn about <b>{earned:.1%} a year</b>, {place} than the '
+            f'{required_return:.1%} you want. {(growth >= guess).mean() * 100:.0f} of 100 possible '
+            'situations grow at least this fast.</div>')
+
+
 def show_growth_check(ticker, company, required_return):
     """Returns the realistic growth, or None."""
     try:
@@ -239,13 +312,13 @@ def show_growth_check(ticker, company, required_return):
     view = st.segmented_control("Show", [simulated, past], default=simulated, required=True,
                                 label_visibility="collapsed")
     left, right = st.columns([2.4, 1], gap="large")
+    growth, summary = main.simulate_growth(check, required_return)
     if view == past:
         paths = main.get_growth_paths(check["needed"], required_return)
         dots = draw_dots(check["reached"], "similar companies in the past grew at least that fast")
         note = ("Each thin line is the real profit of a past company whose price needed similar growth. "
                 f"They are 100 of {check['similar']} cases, spread evenly from worst to best.")
     else:
-        growth, summary = main.simulate_growth(check, required_return)
         paths = monte_carlo.draw_growth_paths(growth, check["needed"])
         dots = draw_dots(summary["reached"], f"possible situations for {ticker} grow at least that fast")
         note = (f"A Monte Carlo simulation of {ticker}. Each thin line is one possible situation: the "
@@ -263,6 +336,7 @@ def show_growth_check(ticker, company, required_return):
                          "pull it down.")
     with right:
         write_html(dots)
+    show_guess(ticker, check, growth, required_return)
     st.caption(f"{note} The darker lines reach the growth needed, and some lines leave the chart. "
                "This is not a prediction.")
     st.caption(
@@ -393,25 +467,106 @@ def show_details(ticker, company, required_return, growth_rate=None, **_):
             st.dataframe(statement.rename(columns=lambda date: str(date.date())).map(shorten))
 
 
-def show_past():
+def write_facts(facts):
+    write_html('<div class="facts">' + "".join(
+        f"<div><b>{value}</b>{name}</div>" for name, value in facts.items()) + "</div>")
+
+
+def show_past_growth(searched):
+    """The growth page of the Power BI dashboard, with the same data and filters."""
     try:
-        groups = summarize_past()
+        report = load_report()
     except FileNotFoundError:
-        st.warning("The past data is missing. Run `python research/build_peers.py` to create it.")
+        st.warning("The results are missing. Run `python src/growth_check.py` to create them.")
         return
-    left, right = st.columns([1, 1.5], gap="large")
+    left, middle, right = st.columns([1, 2, 1], gap="medium")
+    years = left.slider("Years of the prices", int(report["Year"].min()), int(report["Year"].max()),
+                        (int(report["Year"].min()), int(report["Year"].max())))
+    chosen = middle.segmented_control("Growth the price needed", ["All", *growth_check.GROUPS],
+                                      default="All", required=True)
+    tickers = sorted(report["Ticker"].unique())
+    ticker = right.selectbox("Find a company", tickers, placeholder="Any company",
+                             index=tickers.index(searched) if searched in tickers else None)
+
+    period = report[report["Year"].between(*years)]
+    rows = period if chosen == "All" else period[period["Group"] == chosen]
+    total = growth_check.summarize_report(rows)
+    write_facts({
+        "Past cases": f"{total['cases']:,}", "Growth needed a year": f"{total['needed']:.1%}",
+        "Growth that happened": f"{total['actual']:.1%}", "Reached what was needed": f"{total['reached']:.0%}",
+        "Shares earned a year": f"{total['earned']:.1%}"})
+
+    left, right = st.columns([1, 1.6], gap="large")
     with left:
-        st.subheader("High growth often does not happen")
-        st.write(f"Of the companies whose price needed the most growth, "
-                 f"**{groups['reached'].iloc[-1]:.0%}** reached it. The other groups were not much better.")
-        st.caption(
-            "The groups go from the lowest to the highest growth needed. "
-            f"{groups['companies'].sum():,} past cases of US companies, assuming a 10% yearly return. "
-            "Companies that later stopped trading are missing. Counting them, the highest group could "
-            "be anywhere from 32% to 57%.")
-    with right:
         st.markdown("**Companies that reached the growth their price needed**")
-        st.altair_chart(draw_past(groups))
+        groups = pd.DataFrame([{"group": name, **growth_check.summarize_report(part)}
+                               for name, part in period.groupby("Group")])
+        st.altair_chart(draw_past(groups, chosen))
+    with right:
+        st.markdown("**Every past case.** Above the orange line, the company grew faster than its price needed")
+        if ticker is not None and (rows["Ticker"] == ticker).any():
+            own = growth_check.summarize_report(rows[rows["Ticker"] == ticker])
+            st.write(f"{ticker} (dark dots) reached what its price needed in {own['reached'] * own['cases']:.0f} of "
+                     f"{own['cases']} past case{'s' if own['cases'] > 1 else ''}. Its middle growth was {own['actual']:.1%} a year, and "
+                     f"its price needed {own['needed']:.1%}.")
+        elif ticker is not None:
+            st.write(f"{ticker} has no cases with these filters.")
+        st.altair_chart(draw_cases(rows, ticker))
+    st.caption(
+        "US companies, with results 5 years later, assuming a 10% yearly return. Companies that later "
+        "stopped trading are missing. Counting them, the highest group over all years could be anywhere "
+        "from 32% to 57%. In the second chart, the row at -60% is companies that ended with a loss. "
+        "A few extreme cases are outside it.")
+
+
+def show_trading_rules():
+    """The trading rules page of the Power BI dashboard."""
+    try:
+        report = load_trading_rules()
+    except FileNotFoundError:
+        st.warning("The results are missing. Run `python research/backtest.py` to create them.")
+        return
+    measures = {"Return a year": ("Annual return", ".1%"), "Largest fall": ("Max drawdown", ".0%"),
+                "Return for the risk (Sharpe)": ("Sharpe", ".2f")}
+    left, right = st.columns(2)
+    period = left.segmented_control("Period", list(report["Period"].unique()),
+                                    default=report["Period"].iloc[0], required=True)
+    name = right.segmented_control("Compare", list(measures), default="Return a year", required=True)
+    measure, number_format = measures[name]
+    rows = report[report["Period"] == period]
+    table = rows.pivot(index="Ticker", columns="Strategy", values=measure)
+    better = {rule: int((table[rule] > table["Buy and hold"]).sum())
+              for rule in RULE_COLORS if rule != "Buy and hold"}
+    st.markdown(f"**Do simple trading rules beat buying and holding?** On {name[0].lower() + name[1:]}, " +
+                " and ".join(f"{rule} did better on {count} of {len(table)} funds"
+                             for rule, count in better.items()) + ".")
+    st.altair_chart(draw_rules(rows, measure, number_format))
+    with st.expander("Show the numbers"):
+        st.dataframe(rows[["Ticker", "Strategy", "Annual return", "Max drawdown", "Sharpe", "Trades",
+                           "Time invested"]].style.format({
+            "Annual return": "{:.1%}", "Max drawdown": "{:.1%}", "Sharpe": "{:.2f}", "Trades": "{:.0f}",
+            "Time invested": "{:.0%}"}), hide_index=True)
+    st.caption("A side project. SMA 50/200 follows moving averages, and RSI 30/70 buys after falls. Each "
+               "trade costs 0.1%, and cash earns nothing. One period only, so this is not a prediction.")
+
+
+def show_past(searched):
+    title, button = st.columns([3, 1], vertical_alignment="center")
+    title.subheader("Explore the past results")
+    # Only possible when the page runs on the user's own Windows computer
+    if os.name == "nt" and os.path.exists(DASHBOARD):
+        if button.button("Open in Power BI", icon=":material/open_in_new:", width="stretch",
+                         help="Opens the dashboard in Power BI Desktop on this computer. It reads the "
+                              "same result files as this page. Press Refresh there after new results."):
+            try:
+                os.startfile(DASHBOARD)
+            except OSError:
+                st.error("Could not open the dashboard. Is Power BI Desktop installed?")
+    growth, rules = st.tabs(["Growth check", "Trading rules"])
+    with growth:
+        show_past_growth(searched)
+    with rules:
+        show_trading_rules()
 
 
 def show_company(ticker, required_return):
@@ -471,7 +626,7 @@ def run():
     if "request" in st.session_state:
         show_company(*st.session_state["request"])
     with st.container(key="past"):
-        show_past()
+        show_past(st.session_state.get("request", [None])[0])
     st.caption("A learning project, not investment advice.")
 
 
