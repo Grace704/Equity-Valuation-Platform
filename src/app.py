@@ -229,7 +229,7 @@ def show_growth_check(ticker, company, required_return):
     try:
         check = main.get_growth_check(company, required_return)
     except FileNotFoundError:
-        st.warning("The past data is missing. Run `python src/build_peers.py` to create it.")
+        st.warning("The past data is missing. Run `python research/build_peers.py` to create it.")
         return None
     if check is None:
         st.info("This check needs a company that makes a profit.")
@@ -356,7 +356,7 @@ def show_comparison(ticker, company):
     st.write("Closest: " + ", ".join(
         f"{name} (P/E {value:.1f})" for name, value in comparison["closest"]))
     if comparison["is_old"]:
-        st.warning("This data is more than 6 months old. Run `python src/build_peers.py`.")
+        st.warning("This data is more than 6 months old. Run `python research/build_peers.py`.")
 
 
 def show_simulation(company, required_return, growth_rate):
@@ -397,7 +397,7 @@ def show_past():
     try:
         groups = summarize_past()
     except FileNotFoundError:
-        st.warning("The past data is missing. Run `python src/build_peers.py` to create it.")
+        st.warning("The past data is missing. Run `python research/build_peers.py` to create it.")
         return
     left, right = st.columns([1, 1.5], gap="large")
     with left:

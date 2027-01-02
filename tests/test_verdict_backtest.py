@@ -1,10 +1,7 @@
 import math
-import os
-import sys
 
 import pandas as pd
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from verdict_backtest import build_statements, get_known_values, get_return, get_shares
 
 

@@ -1,7 +1,7 @@
 """Test two simple trading rules against buying and holding.
 
 Run from the main project folder:
-    python src/backtest.py
+    python research/backtest.py
 Results are printed and saved to reports/backtest.csv
 
 Rules used to keep the test fair:
@@ -12,10 +12,11 @@ Rules used to keep the test fair:
 """
 import math
 import os
+import sys
 
 import pandas as pd
 
-from indicators import calculate_rsi, calculate_sma
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from price_statistics import (
     calculate_annalized_return,
     calculate_annualized_volatility,
@@ -26,6 +27,21 @@ from price_statistics import (
 TICKERS = ["SPY", "EFA", "EEM", "TLT", "GLD"]
 COST_PER_TRADE = 0.001
 WARM_UP_DAYS = 200  # the 200-day average needs this many days first
+
+
+def calculate_sma(close, window):
+    """Simple moving average: the mean of the last `window` closing prices."""
+    return close.rolling(window).mean()
+
+
+def calculate_rsi(close, window=14):
+    """RSI from 0 to 100. Low means recent falls, high means recent rises."""
+    change = close.diff()
+    gains = change.clip(lower=0)
+    losses = -change.clip(upper=0)
+    average_gain = gains.ewm(alpha=1 / window, min_periods=window).mean()
+    average_loss = losses.ewm(alpha=1 / window, min_periods=window).mean()
+    return 100 * average_gain / (average_gain + average_loss)
 
 
 # Each strategy returns 1 (own the fund) or 0 (hold cash) for every day.

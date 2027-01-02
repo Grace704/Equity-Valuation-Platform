@@ -37,12 +37,12 @@ Run every command from the main project folder. All except the tests need an int
 | `python -m streamlit run src/app.py` | Opens the web page in your browser. Press Ctrl+C in the terminal to stop it |
 | `python src/main.py` | The same without a web page: checks the growth behind one company's price, then estimates its value |
 | `python src/growth_check.py` | Tests the growth check on past data (no internet needed) |
-| `python check_tickers.py` | Runs the calculations on 10 different companies and lists any problems |
-| `python src/backtest.py` | Tests the trading rules on 5 funds |
-| `python src/verdict_backtest.py` | Tests past estimates against what prices did next |
-| `python src/range_backtest.py` | Tests the P/E estimates and their 80% ranges (no internet needed) |
-| `python src/build_peers.py` | Updates the company data in `data/peers.csv`. Run it every few months |
-| `python src/build_checks.py` | Updates the share returns and missing companies used to test the growth check. Run it after `build_peers.py` |
+| `python research/check_tickers.py` | Runs the calculations on 10 different companies and lists any problems |
+| `python research/backtest.py` | Tests the trading rules on 5 funds |
+| `python research/verdict_backtest.py` | Tests past estimates against what prices did next |
+| `python research/range_backtest.py` | Tests the P/E estimates and their 80% ranges (no internet needed) |
+| `python research/build_peers.py` | Updates the company data in `data/peers.csv`. Run it every few months |
+| `python research/build_checks.py` | Updates the share returns and missing companies used to test the growth check. Run it after `build_peers.py` |
 | `python -m pytest` | Runs the tests |
 
 `main.py` asks for:
@@ -165,7 +165,7 @@ This is the typical error in points of yearly growth, averaged over 5 test years
 
 ### What about companies that no longer trade?
 
-Prices of these companies are not freely available, but their old SEC reports are. `src/build_checks.py` uses them to measure how much they could change the result:
+Prices of these companies are not freely available, but their old SEC reports are. `research/build_checks.py` uses them to measure how much they could change the result:
 
 - Of 759 large companies, 198 later stopped trading. Some failed, but others were bought or became private.
 - **They grew much less:** -1.0% a year (middle value), compared with 7.1% for companies that still trade. This only counts those that still reported results 5 years later.
@@ -229,7 +229,7 @@ This compares a company with other companies' prices. If the whole market is exp
 
 ### Results
 
-From `src/range_backtest.py`: 5,676 estimates for 515 companies on 16 dates from 2012 to 2026. Each company's own P/E was hidden.
+From `research/range_backtest.py`: 5,676 estimates for 515 companies on 16 dates from 2012 to 2026. Each company's own P/E was hidden.
 
 | Method | Typical error, same day | Typical error, knowing only last year's prices |
 |---|---|---|
@@ -257,7 +257,7 @@ Limits: only companies that still trade today are included, the SEC figures incl
 
 ## Do the estimates work?
 
-Not reliably, based on `src/verdict_backtest.py`. It gives 29 large US companies a verdict every 30 June from 2010 to 2025, using only reports already filed with the US SEC, then checks the return over the next 1 and 3 years.
+Not reliably, based on `research/verdict_backtest.py`. It gives 29 large US companies a verdict every 30 June from 2010 to 2025, using only reports already filed with the US SEC, then checks the return over the next 1 and 3 years.
 
 | Verdict | Average return after 1 year | Average return after 3 years |
 |---|---|---|
@@ -289,27 +289,28 @@ Limits of this test:
 ## Project structure
 
 ```
-src/app.py            Web page, using the calculations in main.py
-src/static/           The font of the web page and its licence
-src/main.py           Growth check, then one estimate, then the details if you ask
-src/data_loader.py    Downloads data, picks complete periods and checks currencies
-src/ratios.py         Financial ratios
-src/valuation.py      Valuation methods
-src/growth_check.py   Needed and realistic growth, and the test on past data
-src/comparables.py    P/E estimate and 80% range from similar companies
-src/build_peers.py    Downloads the company data for the comparison
-src/build_checks.py   Downloads share returns and finds companies that stopped trading
-src/range_backtest.py  Tests the P/E estimates and ranges
-src/monte_carlo.py    Monte Carlo simulations of profit growth and of the DCF
-src/price_statistics.py  Return and risk calculations
-src/indicators.py     Moving average and RSI
-src/backtest.py       Trading rule backtest
-src/verdict_backtest.py  Tests past verdicts using SEC filings
-check_tickers.py      Checks 10 different companies
-tests/                Automated tests
-data/raw/             Downloaded data
-reports/              Saved results
-dashboard/            Power BI dashboard
+src/                     The tool
+  app.py                 Web page, using the calculations in main.py
+  main.py                Growth check, then one estimate, then the details if you ask
+  growth_check.py        Needed and realistic growth, and the test on past data
+  monte_carlo.py         Monte Carlo simulations of profit growth and of the DCF
+  valuation.py           Valuation methods
+  comparables.py         P/E estimate and 80% range from similar companies
+  ratios.py              Financial ratios
+  price_statistics.py    Return and risk calculations
+  data_loader.py         Downloads data, picks complete periods and checks currencies
+  static/                The font of the web page and its licence
+research/                Scripts that build the data and test the tool
+  build_peers.py         Downloads the company data for the comparison
+  build_checks.py        Downloads share returns and finds companies that stopped trading
+  range_backtest.py      Tests the P/E estimates and ranges
+  verdict_backtest.py    Tests past verdicts using SEC filings
+  backtest.py            Tests two simple trading rules
+  check_tickers.py       Checks 10 different companies
+tests/                   Automated tests
+data/                    Company data. Downloads for single stocks go to data/raw/, which is not on GitHub
+reports/                 Saved results
+dashboard/               Power BI dashboard
 ```
 
 ## Planned

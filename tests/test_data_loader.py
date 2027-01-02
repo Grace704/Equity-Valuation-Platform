@@ -1,11 +1,8 @@
 import math
-import os
-import sys
 
 import pandas as pd
 import pytest
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from data_loader import check_share_count, get_latest_figures, use_complete_years
 
 YEARS = pd.to_datetime(["2026-10-31", "2025-10-31", "2024-10-31"])

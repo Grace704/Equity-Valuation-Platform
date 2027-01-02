@@ -1,11 +1,8 @@
 import math
-import os
-import sys
 
 import pandas as pd
 import pytest
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import ratios
 from data_loader import check_currencies_match
 from ratios import (
@@ -100,7 +97,6 @@ RATIOS = [
     (ratios.calculate_earnings_per_share, (INCOME, BALANCE), 4),
     (ratios.calculate_price_to_earnings_ratio, (PRICE, INCOME, BALANCE), 15),
     (ratios.calculate_price_to_book_ratio, (PRICE, BALANCE), 3.75),
-    (ratios.calculate_price_to_sales_ratio, (PRICE, INCOME, BALANCE), 3),
     (ratios.calculate_revenue_growth, (INCOME,), 0.25),
     (ratios.calculate_free_cash_flow_growth, (CASHFLOW,), 0.10),
 ]

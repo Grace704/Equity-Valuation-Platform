@@ -1,10 +1,7 @@
 import math
-import os
-import sys
 
 import pandas as pd
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import price_statistics as stats
 
 

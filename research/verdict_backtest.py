@@ -1,7 +1,7 @@
 """Test whether the valuation verdicts were right in the past.
 
 Run from the main project folder (needs internet, takes about a minute):
-    python src/verdict_backtest.py
+    python research/verdict_backtest.py
 Results are printed and saved to reports/verdict_backtest.csv
 
 Rules used to keep the test fair:
@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from valuation import (
     calculate_expected_upside,
     calculate_target_buy_price,

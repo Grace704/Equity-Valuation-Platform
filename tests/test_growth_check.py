@@ -1,12 +1,9 @@
 """Test the growth check on made-up companies, where the right answer is known."""
-import os
-import sys
 
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import growth_check
 
 

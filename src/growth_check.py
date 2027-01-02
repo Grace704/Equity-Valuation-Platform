@@ -321,7 +321,7 @@ def main():
         print(f"Middle growth: {missing['growth_still_trades']:.1%} a year for companies that still "
               f"trade, {missing['growth_stopped']:.1%} for those that later stopped trading.")
     else:
-        print("\nRun python src/build_checks.py to also test share returns and missing companies.")
+        print("\nRun python research/build_checks.py to also test share returns and missing companies.")
 
     tested = test_predictions(history)
     by_year = summarize_test(tested)

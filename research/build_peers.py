@@ -1,7 +1,7 @@
 """Build data/peers.csv: the P/E and fundamentals of large US companies on past dates.
 
 Run from the main project folder (needs internet, takes a few minutes):
-    python src/build_peers.py
+    python research/build_peers.py
 Run it again every few months, so that company comparisons use recent prices.
 
 Sources: yearly reports from the US SEC, and prices from Yahoo Finance.

@@ -1,11 +1,8 @@
 """Test the return and missing-company data on made-up numbers, without the internet."""
-import os
-import sys
 
 import numpy as np
 import pandas as pd
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import build_checks
 
 

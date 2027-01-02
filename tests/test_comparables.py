@@ -1,12 +1,9 @@
 import math
-import os
-import sys
 
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from build_peers import get_price_and_eps, is_share_split
 from comparables import (
     add_features,

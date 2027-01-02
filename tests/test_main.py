@@ -1,12 +1,9 @@
 """Run the main program on made-up companies, without the internet."""
-import os
-import sys
 
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import main
 
 YEARS = pd.to_datetime(["2025-12-31", "2024-12-31", "2023-12-31"])

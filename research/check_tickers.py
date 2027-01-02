@@ -1,14 +1,14 @@
 """Run every ratio and valuation function on 10 different companies and list what breaks.
 
-Put this file in the main project folder (next to README.md), then run:
-    python check_tickers.py
+Run from the main project folder:
+    python research/check_tickers.py
 Results are printed and saved to reports/ticker_check.csv
 """
 import math
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(ROOT, "src"))
 
 import pandas as pd

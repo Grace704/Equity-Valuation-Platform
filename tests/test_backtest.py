@@ -1,11 +1,8 @@
 import math
-import os
-import sys
 
 import numpy as np
 import pandas as pd
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from backtest import buy_and_hold, rsi_reversal, run_backtest, sma_crossover, summarize
 
 

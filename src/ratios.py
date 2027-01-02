@@ -102,18 +102,6 @@ def calculate_price_to_book_ratio(price_data, balance_sheet):
     price_to_book_ratio = latest_price / book_value_per_share
     return price_to_book_ratio
 
-def calculate_price_to_sales_ratio(price_data, income_statement, balance_sheet):
-    revenue = get_value(income_statement, "Total Revenue")
-    total_shares_outstanding = get_value(balance_sheet, "Ordinary Shares Number")
-    if total_shares_outstanding == 0:
-        return math.nan
-    sales_per_share = revenue / total_shares_outstanding
-    latest_price = price_data["Close"].dropna().iloc[-1]
-    if sales_per_share == 0:
-        return math.nan
-    price_to_sales_ratio = latest_price / sales_per_share
-    return price_to_sales_ratio
-
 def calculate_revenue_growth(income_statement):
     recent_revenue = get_value(income_statement, "Total Revenue")
     previous_revenue = get_value(income_statement, "Total Revenue", year=1)

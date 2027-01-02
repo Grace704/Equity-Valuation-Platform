@@ -13,12 +13,6 @@ def download_price_data(ticker):
     price.to_csv(file_path, index_label="Date")
     return price, file_path
 
-def load_price_data(ticker):
-    """Loads historical stock price data for a given ticker symbol from a CSV file."""
-    file_path = f"data/raw/{ticker}_price.csv"
-    price = pd.read_csv(file_path, index_col="Date", parse_dates=True)
-    return price
-
 def download_financial_statements(ticker):
     """Downloads financial statements for a given ticker symbol and saves them as CSV files."""
     stock = yf.Ticker(ticker)

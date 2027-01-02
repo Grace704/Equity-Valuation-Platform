@@ -1,19 +1,21 @@
 """Test the P/E estimates and their 80% ranges on past data.
 
 Run from the main project folder (no internet needed):
-    python src/range_backtest.py
+    python research/range_backtest.py
 Results are printed and saved to reports/range_backtest.csv
 
 Test 1: hide a fifth of the companies, estimate their P/E from the others on the same day.
 Test 2: use last year's data for this year's prices, when the market may have changed.
 """
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.ensemble import GradientBoostingRegressor
 
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 from comparables import (
     COVERAGE,
     FEATURES,

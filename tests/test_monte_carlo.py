@@ -1,11 +1,8 @@
 import math
-import os
-import sys
 
 import numpy as np
 import pytest
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 import growth_check
 import monte_carlo
 from monte_carlo import simulate_dcf, summarize_simulation

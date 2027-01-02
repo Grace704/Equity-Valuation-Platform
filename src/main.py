@@ -255,7 +255,7 @@ def print_comparison(company):
     try:
         result = get_comparison(company)
     except FileNotFoundError:
-        print("Skipped: data/peers.csv is missing. Run python src/build_peers.py to create it.")
+        print("Skipped: data/peers.csv is missing. Run python research/build_peers.py to create it.")
         return None
     if result is None:
         print("Skipped: needs a profit, positive equity and two years of revenue.")
@@ -271,7 +271,7 @@ def print_comparison(company):
           ", ".join(f"{ticker} (P/E {pe:.1f})" for ticker, pe in result["closest"]))
     if result["is_old"]:
         print("WARNING: this data is more than 6 months old, so the range may hold less than 80% "
-              "of the time. Run python src/build_peers.py to update it.")
+              "of the time. Run python research/build_peers.py to update it.")
     return result["estimate"]
 
 
@@ -310,7 +310,7 @@ def print_growth_check(company, required_return):
     try:
         result = get_growth_check(company, required_return)
     except FileNotFoundError:
-        print("Skipped: data/peers.csv is missing. Run python src/build_peers.py to create it.")
+        print("Skipped: data/peers.csv is missing. Run python research/build_peers.py to create it.")
         return None
     if result is None:
         print("Skipped: the company needs to make a profit.")

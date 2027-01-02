@@ -1,7 +1,7 @@
 """Build the data that tests the growth check: share returns, and the companies that are missing.
 
 Run from the main project folder after build_peers.py (needs internet, takes a few minutes):
-    python src/build_checks.py
+    python research/build_checks.py
 Saves data/returns.csv and data/missing.csv
 
 Sources: yearly reports from the US SEC, and prices from Yahoo Finance.
